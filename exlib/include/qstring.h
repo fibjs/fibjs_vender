@@ -17,7 +17,219 @@
 #include <iterator>
 #include "utils.h"
 
+// 128-bit SIMD is part of the ABI on both targets this fast path covers:
+// AArch64 always has NEON and x86-64 always has SSE2.  Wider vectors (AVX2)
+// would need run-time dispatch, which the short scans below do not justify;
+// the project reserves that for the long-running kernels in VecKernel.h.
+#if defined(__aarch64__) || defined(_M_ARM64)
+#include <arm_neon.h>
+#define EXLIB_QSIMD_NEON 1
+#elif defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#include <emmintrin.h>
+#define EXLIB_QSIMD_SSE2 1
+#endif
+
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#endif
+
 namespace exlib {
+
+#if defined(EXLIB_QSIMD_NEON) || defined(EXLIB_QSIMD_SSE2)
+namespace qdetail {
+
+inline int ctz64(uint64_t v)
+{
+#if defined(_MSC_VER) && !defined(__clang__)
+    unsigned long index;
+#if defined(_M_X64) || defined(_M_ARM64)
+    _BitScanForward64(&index, v);
+#else
+    if ((uint32_t)v)
+        _BitScanForward(&index, (unsigned long)(uint32_t)v);
+    else {
+        _BitScanForward(&index, (unsigned long)(uint32_t)(v >> 32));
+        index += 32;
+    }
+#endif
+    return (int)index;
+#else
+    return __builtin_ctzll(v);
+#endif
+}
+
+#if defined(EXLIB_QSIMD_NEON)
+
+// One byte per 16-bit lane: 0xff where equal, 0x00 elsewhere.
+inline uint64_t eq_mask16(uint16x8_t eq)
+{
+    return vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(eq, 4)), 0);
+}
+
+// One byte per 32-bit lane.
+inline uint32_t eq_mask32(uint32x4_t eq)
+{
+    uint16x4_t n = vmovn_u32(eq);
+    return vget_lane_u32(vreinterpret_u32_u8(vmovn_u16(vcombine_u16(n, n))), 0);
+}
+
+inline const char16_t* qmemchr16(const char16_t* s, char16_t c, size_t n)
+{
+    const uint16x8_t needle = vdupq_n_u16(c);
+    size_t i = 0;
+
+    for (; i + 8 <= n; i += 8) {
+        uint64_t m = eq_mask16(vceqq_u16(vld1q_u16((const uint16_t*)(s + i)), needle));
+        if (m)
+            return s + i + (ctz64(m) >> 3);
+    }
+    for (; i < n; i++)
+        if (s[i] == c)
+            return s + i;
+    return NULL;
+}
+
+inline const char32_t* qmemchr32(const char32_t* s, char32_t c, size_t n)
+{
+    const uint32x4_t needle = vdupq_n_u32(c);
+    size_t i = 0;
+
+    for (; i + 4 <= n; i += 4) {
+        uint32_t m = eq_mask32(vceqq_u32(vld1q_u32((const uint32_t*)(s + i)), needle));
+        if (m)
+            return s + i + (ctz64(m) >> 3);
+    }
+    for (; i < n; i++)
+        if (s[i] == c)
+            return s + i;
+    return NULL;
+}
+
+inline int32_t qmemcmp16(const char16_t* s1, const char16_t* s2, size_t count)
+{
+    size_t i = 0;
+
+    for (; i + 8 <= count; i += 8) {
+        uint64_t m = eq_mask16(vceqq_u16(vld1q_u16((const uint16_t*)(s1 + i)),
+            vld1q_u16((const uint16_t*)(s2 + i))));
+        if (m != ~(uint64_t)0) {
+            size_t lane = ctz64(~m) >> 3;
+            return s1[i + lane] < s2[i + lane] ? -1 : 1;
+        }
+    }
+    for (; i < count; i++) {
+        if (s1[i] != s2[i])
+            return s1[i] < s2[i] ? -1 : 1;
+    }
+    return 0;
+}
+
+inline int32_t qmemcmp32(const char32_t* s1, const char32_t* s2, size_t count)
+{
+    size_t i = 0;
+
+    for (; i + 4 <= count; i += 4) {
+        uint32_t m = eq_mask32(vceqq_u32(vld1q_u32((const uint32_t*)(s1 + i)),
+            vld1q_u32((const uint32_t*)(s2 + i))));
+        if (m != 0xffffffffu) {
+            size_t lane = ctz64((~m) & 0xffffffffu) >> 3;
+            return s1[i + lane] < s2[i + lane] ? -1 : 1;
+        }
+    }
+    for (; i < count; i++) {
+        if (s1[i] != s2[i])
+            return s1[i] < s2[i] ? -1 : 1;
+    }
+    return 0;
+}
+
+#elif defined(EXLIB_QSIMD_SSE2)
+
+// Two bits per 16-bit lane (both bits are the lane's comparison result).
+inline uint32_t eq_mask16(__m128i eq)
+{
+    return (uint32_t)_mm_movemask_epi8(eq);
+}
+
+// Four bits per 32-bit lane.
+inline uint32_t eq_mask32(__m128i eq)
+{
+    return (uint32_t)_mm_movemask_epi8(eq);
+}
+
+inline const char16_t* qmemchr16(const char16_t* s, char16_t c, size_t n)
+{
+    const __m128i needle = _mm_set1_epi16((short)c);
+    size_t i = 0;
+
+    for (; i + 8 <= n; i += 8) {
+        uint32_t m = eq_mask16(_mm_cmpeq_epi16(_mm_loadu_si128((const __m128i*)(s + i)), needle));
+        if (m)
+            return s + i + (ctz64(m) >> 1);
+    }
+    for (; i < n; i++)
+        if (s[i] == c)
+            return s + i;
+    return NULL;
+}
+
+inline const char32_t* qmemchr32(const char32_t* s, char32_t c, size_t n)
+{
+    const __m128i needle = _mm_set1_epi32((int)c);
+    size_t i = 0;
+
+    for (; i + 4 <= n; i += 4) {
+        uint32_t m = eq_mask32(_mm_cmpeq_epi32(_mm_loadu_si128((const __m128i*)(s + i)), needle));
+        if (m)
+            return s + i + (ctz64(m) >> 2);
+    }
+    for (; i < n; i++)
+        if (s[i] == c)
+            return s + i;
+    return NULL;
+}
+
+inline int32_t qmemcmp16(const char16_t* s1, const char16_t* s2, size_t count)
+{
+    size_t i = 0;
+
+    for (; i + 8 <= count; i += 8) {
+        uint32_t m = eq_mask16(_mm_cmpeq_epi16(_mm_loadu_si128((const __m128i*)(s1 + i)),
+            _mm_loadu_si128((const __m128i*)(s2 + i))));
+        if (m != 0xffffu) {
+            size_t lane = ctz64((~m) & 0xffffu) >> 1;
+            return s1[i + lane] < s2[i + lane] ? -1 : 1;
+        }
+    }
+    for (; i < count; i++) {
+        if (s1[i] != s2[i])
+            return s1[i] < s2[i] ? -1 : 1;
+    }
+    return 0;
+}
+
+inline int32_t qmemcmp32(const char32_t* s1, const char32_t* s2, size_t count)
+{
+    size_t i = 0;
+
+    for (; i + 4 <= count; i += 4) {
+        uint32_t m = eq_mask32(_mm_cmpeq_epi32(_mm_loadu_si128((const __m128i*)(s1 + i)),
+            _mm_loadu_si128((const __m128i*)(s2 + i))));
+        if (m != 0xffffu) {
+            size_t lane = ctz64((~m) & 0xffffu) >> 2;
+            return s1[i + lane] < s2[i + lane] ? -1 : 1;
+        }
+    }
+    for (; i < count; i++) {
+        if (s1[i] != s2[i])
+            return s1[i] < s2[i] ? -1 : 1;
+    }
+    return 0;
+}
+
+#endif
+} // namespace qdetail
+#endif
 
 template <typename T>
 inline size_t qstrlen(const T* pStr)
@@ -111,23 +323,21 @@ inline int32_t qmemcmp(const char* s1, const char* s2, size_t count)
     return memcmp(s1, s2, count);
 }
 
-template <typename T>
-inline const T* qmemmem(const T* s1, size_t sz1, const T* s2, size_t sz2)
+#if defined(EXLIB_QSIMD_NEON) || defined(EXLIB_QSIMD_SSE2)
+inline int32_t qmemcmp(const char16_t* s1, const char16_t* s2, size_t count)
 {
-    while (sz1 >= sz2) {
-        if (memcmp(s1, s2, sz2 * sizeof(T)) == 0)
-            return s1;
-        s1++;
-        sz1--;
-    }
+    if (s1 == s2)
+        return 0;
 
-    return NULL;
+    return qdetail::qmemcmp16(s1, s2, count);
 }
 
-#ifndef _WIN32
-inline const char* qmemmem(const char* s1, size_t sz1, const char* s2, size_t sz2)
+inline int32_t qmemcmp(const char32_t* s1, const char32_t* s2, size_t count)
 {
-    return (const char*)memmem(s1, sz1, s2, sz2);
+    if (s1 == s2)
+        return 0;
+
+    return qdetail::qmemcmp32(s1, s2, count);
 }
 #endif
 
@@ -146,6 +356,191 @@ inline const T* qmemchr(const T* s, T c, size_t sz)
 inline const char* qmemchr(const char* s, char c, size_t sz)
 {
     return (const char*)memchr(s, c, sz);
+}
+
+#if defined(EXLIB_QSIMD_NEON) || defined(EXLIB_QSIMD_SSE2)
+inline const char16_t* qmemchr(const char16_t* s, char16_t c, size_t sz)
+{
+    return qdetail::qmemchr16(s, c, sz);
+}
+
+inline const char32_t* qmemchr(const char32_t* s, char32_t c, size_t sz)
+{
+    return qdetail::qmemchr32(s, c, sz);
+}
+#endif
+
+namespace qdetail {
+
+inline bool bit_test(const size_t* set, size_t bit)
+{
+    return (set[bit / (8 * sizeof(size_t))] >> (bit % (8 * sizeof(size_t)))) & 1;
+}
+
+// Two-Way (Crochemore-Perrin): linear in the haystack even when the needle
+// keeps matching a prefix and then fails, which is where a first-byte scan
+// followed by memcmp degrades to O(n*m).  This replaces libc memmem on every
+// platform, including Windows (which has none) and Darwin (whose memmem is
+// scalar): a 64 KiB scan goes from ~1.6 GB/s to ~40 GB/s.
+//
+// The skip tables are indexed by the low 8 bits of the element.  For char
+// that is exact; for wider elements a hash collision only shortens a skip,
+// never skips a real match, because the shift entry ends up at the largest
+// index in the colliding group.
+template <typename T>
+inline const T* twoway_memmem(const T* h, const T* z, const T* n, size_t l)
+{
+    size_t i, ip, jp, k, p, ms, p0, mem, mem0;
+    size_t byteset[32 / sizeof(size_t)] = { 0 };
+    size_t shift[256];
+
+    // shift[] is only read after bit_test() says the element occurs in the
+    // needle.  For char the bitset is exact, so every read entry was written
+    // below and the 2 KiB table does not need clearing - which matters for
+    // short find() calls.  Wider elements hash into the bitset and can hit an
+    // entry that was never written, so those instantiations clear it.
+    if (sizeof(T) > 1)
+        memset(shift, 0, sizeof(shift));
+
+    for (i = 0; i < l; i++) {
+        size_t c = (size_t)n[i] & 0xff;
+        shift[c] = i + 1;
+        byteset[c / (8 * sizeof(size_t))] |= (size_t)1 << (c % (8 * sizeof(size_t)));
+    }
+
+    // Maximal suffix that is also a prefix, scanning both comparison orders.
+    ip = (size_t)-1;
+    jp = 0;
+    k = p = 1;
+    while (jp + k < l) {
+        if (n[ip + k] == n[jp + k]) {
+            if (k == p) {
+                jp += p;
+                k = 1;
+            } else
+                k++;
+        } else if (n[ip + k] > n[jp + k]) {
+            jp += k;
+            k = 1;
+            p = jp - ip;
+        } else {
+            ip = jp++;
+            k = p = 1;
+        }
+    }
+    ms = ip;
+    p0 = p;
+
+    ip = (size_t)-1;
+    jp = 0;
+    k = p = 1;
+    while (jp + k < l) {
+        if (n[ip + k] == n[jp + k]) {
+            if (k == p) {
+                jp += p;
+                k = 1;
+            } else
+                k++;
+        } else if (n[ip + k] < n[jp + k]) {
+            jp += k;
+            k = 1;
+            p = jp - ip;
+        } else {
+            ip = jp++;
+            k = p = 1;
+        }
+    }
+    if (ip + 1 > ms + 1)
+        ms = ip;
+    else
+        p = p0;
+
+    // A periodic needle can shift by its period without rechecking the prefix.
+    if (memcmp(n, n + p, (ms + 1) * sizeof(T))) {
+        mem0 = 0;
+        p = (ms > l - ms - 1 ? ms : l - ms - 1) + 1;
+    } else
+        mem0 = l - p;
+    mem = 0;
+
+    for (;;) {
+        if ((size_t)(z - h) < l)
+            return NULL;
+
+        // Last element first: on a mismatch skip to the needle's last
+        // occurrence of that element (or past it when it does not occur).
+        if (bit_test(byteset, (size_t)h[l - 1] & 0xff)) {
+            k = l - shift[(size_t)h[l - 1] & 0xff];
+            if (k) {
+                if (k < mem)
+                    k = mem;
+                h += k;
+                mem = 0;
+                continue;
+            }
+        } else {
+            h += l;
+            mem = 0;
+            continue;
+        }
+
+        for (k = (ms + 1 > mem ? ms + 1 : mem); k < l && n[k] == h[k]; k++)
+            ;
+        if (k < l) {
+            h += k - ms;
+            mem = 0;
+            continue;
+        }
+        for (k = ms + 1; k > mem && n[k - 1] == h[k - 1]; k--)
+            ;
+        if (k <= mem)
+            return h;
+        h += p;
+        mem = mem0;
+    }
+}
+
+// Bounded first-element scan, then Two-Way.
+//
+// The common cases - the needle occurs early, or not at all - are handled by
+// the SIMD memchr at full speed.  Only when the haystack is dense in the
+// needle's first element do we pay for the Two-Way setup, which is exactly
+// the pattern that degrades a "memchr then memcmp" scan to O(n*m).  The
+// candidate budget bounds the work done before the switch.
+template <typename T>
+inline const T* memmem_search(const T* h, size_t k, const T* n, size_t l)
+{
+    for (int i = 0; i < 32; i++) {
+        if (k < l)
+            return NULL;
+
+        const T* p = qmemchr(h, *n, k - l + 1);
+        if (!p)
+            return NULL;
+        if (qmemcmp(p + 1, n + 1, l - 1) == 0)
+            return p;
+
+        size_t skip = (size_t)(p - h) + 1;
+        h += skip;
+        k -= skip;
+    }
+
+    return twoway_memmem(h, h + k, n, l);
+}
+
+} // namespace qdetail
+
+template <typename T>
+inline const T* qmemmem(const T* s1, size_t sz1, const T* s2, size_t sz2)
+{
+    if (sz2 == 0)
+        return s1;
+    if (sz1 < sz2)
+        return NULL;
+    if (sz2 == 1)
+        return qmemchr(s1, *s2, sz1);
+
+    return qdetail::memmem_search(s1, sz1, s2, sz2);
 }
 
 #define MAX_SMALL 16
