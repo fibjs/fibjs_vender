@@ -33,6 +33,7 @@ public:
         m_main.save_stack_start();
         m_main.m_ctx = convert_fiber(NULL);
         bind_main_stack();
+        bind_main_task();
 
         // Only pool workers report back to the master service. A dedicated
         // service has no master.
@@ -270,18 +271,33 @@ public:
         if (m_master)
             return m_master->next();
 
-        Fiber* fb;
+        Fiber* fb = NULL;
 
         m_idleWorkers.inc();
 
-        m_sem.Wait();
-        fb = m_resumeList.getHead();
+        // A wakeup does not guarantee a fiber: post() and the shutdown wakeup
+        // both release the semaphore, so the queue can be empty here even though
+        // this worker was signalled (another worker may have taken the fiber, or
+        // the permit was the shutdown hint). Returning NULL in that case would
+        // make dispatch_loop() stop this worker thread for good (and, in debug
+        // builds, trip the "only a dedicated service exits" invariant), so look
+        // again instead.  With the current post() the two counts match, so this
+        // is hardening, not a reproduced failure.
+        for (;;) {
+            if (!m_resumeList.empty()) {
+                fb = m_resumeList.getHead();
+                if (fb != NULL)
+                    break;
+            }
 
-        // A dedicated service exits once it was asked to shut down and every
-        // queued fiber has been drained. The shared pool never stops.
-        if (!fb && m_dedicated && m_shutting_down != 0) {
-            m_idleWorkers.dec();
-            return NULL;
+            // A dedicated service exits once it was asked to shut down and
+            // every queued fiber has been drained. The shared pool never stops.
+            if (m_dedicated && m_shutting_down != 0) {
+                m_idleWorkers.dec();
+                return NULL;
+            }
+
+            m_sem.Wait();
         }
 
         if (m_idleWorkers.dec() == 0 && m_workers > 0) {
@@ -348,6 +364,14 @@ private:
     // Capture the stack this service thread is running on (the main fiber keeps
     // using the native stack) and announce the bound thread to the switch hook.
     void bind_main_stack();
+
+    // Point Thread_base::current() at the main fiber of this service. The
+    // scheduler does the same on every switch; this covers the window between
+    // the thread starting and the first dispatch.
+    void bind_main_task()
+    {
+        set_current_task(&m_main);
+    }
 
     void on_post_after_shutdown(Fiber* fiber);
 

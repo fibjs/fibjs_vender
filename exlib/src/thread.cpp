@@ -52,9 +52,21 @@ private:
 };
 
 static OSTls th_current;
+static OSTls th_current_task;
 #else
 thread_local void* th_current;
+thread_local void* th_current_task;
 #endif
+
+void set_current_task(Thread_base* task)
+{
+    th_current_task = task;
+}
+
+Thread_base* get_current_task()
+{
+    return (Thread_base*)th_current_task;
+}
 
 void* OSThread::Entry(void* arg)
 {
@@ -62,6 +74,7 @@ void* OSThread::Entry(void* arg)
     thread->save_stack_start();
 
     th_current = thread;
+    set_current_task(thread);
     thread->Run();
     thread->Unref();
 
@@ -106,6 +119,7 @@ void OSThread::bindCurrent()
 
     Ref();
     th_current = this;
+    set_current_task(this);
 
 #ifdef _WIN32
     thread_ = GetCurrentThread();

@@ -32,22 +32,15 @@ void Service::init(int32_t workers)
         s_service->m_main.save_stack_start();
         s_service->bindCurrent();
         s_service->bind_main_stack();
+        s_service->bind_main_task();
     }
 }
 
 Thread_base* Thread_base::current()
 {
-    if (!s_service_inited)
-        return OSThread::current();
-
-    OSThread* thread_ = OSThread::current();
-
-    if (thread_ == 0)
-        return 0;
-
-    if (dynamic_cast<Service*>(thread_))
-        return ((Service*)thread_)->running();
-    return thread_;
+    // Kept in sync by the scheduler (see run_fiber / before_next) and by
+    // OSThread::Entry / bindCurrent, so this is a thread local load.
+    return get_current_task();
 }
 
 Service::Service()
@@ -140,6 +133,7 @@ void Service::attachCurrentThread()
     m_main.save_stack_start();
     m_main.m_ctx = convert_fiber(NULL);
     bind_main_stack();
+    bind_main_task();
 
     m_guest = true;
 }
@@ -177,14 +171,12 @@ void Service::shutdown()
 
 void Service::on_post_after_shutdown(Fiber* fiber)
 {
-#ifdef DEBUG
-    fprintf(stderr, "exlib: fiber %p posted to a service that is shutting down\n",
-        (void*)fiber);
-    fflush(stderr);
-    ex_assert(false);
-#else
+    // The fiber will never run - its service is gone - but the rest of the
+    // process is healthy.  Report it once and keep going: a producer that
+    // outlived its service is a bug, but taking the application down with a
+    // stranded fiber only turns it into a crash report.
     (void)fiber;
-#endif
+    ex_report(false, "fiber posted to a service that already shut down");
 }
 
 static void _fiber_proc(void* param)
@@ -300,6 +292,7 @@ void Service::dispatch()
 void Service::before_next(Fiber* last)
 {
     m_running = &m_main;
+    set_current_task(&m_main);
 
     // Whatever ran before has suspended by now (yield, block or exit).
     notify_suspended(last);
@@ -314,6 +307,7 @@ void Service::before_next(Fiber* last)
 void Service::run_fiber(Fiber* fb)
 {
     m_running = fb;
+    set_current_task(fb);
     fb->m_pService = this;
     notify_about_to_run(fb);
 
