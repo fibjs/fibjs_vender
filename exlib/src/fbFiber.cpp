@@ -242,12 +242,20 @@ void Fiber::sleep(int32_t ms, Task_base* now)
         return;
     }
 
+    // The timer thread owns the wakeup from here on: a ms <= 0 deadline fires
+    // immediately, and a resume() is allowed to destroy the unit `now` points
+    // at (coroutine.sleep()'s task deletes itself in resume()).  Decide whether
+    // this unit has to block *before* the hand-over; touching `now` afterwards
+    // is a use-after-free (measured: sync coroutine.sleep(0) in a loop crashed
+    // in the dynamic_cast below once the timer won the race).
+    bool bWait = dynamic_cast<OSThread*>(now) != NULL;
+
     // Without a fiber to switch to, sleep(0) and a negative value both mean
     // "re-arm immediately"; a negative value must not reach SleepToken, where it
     // would mean cancel.
     s_timer->post(now, ms <= 0 ? 0 : ms);
 
-    if (dynamic_cast<OSThread*>(now))
+    if (bWait)
         now->suspend();
 }
 
@@ -258,13 +266,18 @@ void Fiber::sleep_with_token(int32_t ms, Task_base* now, SleepToken* token)
     // A fiber needs the switch context callback carried by its own token.
     ex_assert(dynamic_cast<Fiber*>(now) == NULL);
 
+    // Same hand-over rule as sleep(): post_token() releases the token to the
+    // timer thread, which may fire it (and run a resume() that destroys the
+    // unit) before this function returns.
+    bool bWait = dynamic_cast<OSThread*>(now) != NULL;
+
     token->m_now = now;
     token->m_tm = (ms <= 0 ? 0 : ms) * NANOS_PER_MICRO;
     token->m_owned = false;
 
     s_timer->post_token(token);
 
-    if (dynamic_cast<OSThread*>(now))
+    if (bWait)
         now->suspend();
 }
 
