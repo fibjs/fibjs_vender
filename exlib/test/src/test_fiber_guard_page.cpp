@@ -246,7 +246,12 @@ static void guard_probe(void* p)
         probe->high = d.guard_high_size
             ? access_at(d.stack_base + d.usable_size)
             : Access::kUnknown;
-        probe->inside = access_at(d.stack_base + 16);
+        // Only a carved stack keeps its whole usable range mapped: an OS stack
+        // commits on demand, so the bottom of the range it reports can still be
+        // a reservation.  Ask about the page the fiber is standing on instead.
+        probe->inside = d.guard_low_size
+            ? access_at(d.stack_base + 16)
+            : access_at(exlib::stack_pointer_now());
     }
 
     probe->done.set();
