@@ -7,6 +7,7 @@
  */
 
 #include "service.h"
+#include "fbSleep.h"
 
 namespace exlib {
 
@@ -15,11 +16,13 @@ public:
     Timer(Semaphore* sem, Task_base* task, int32_t ms, bool& posted)
         : m_sem(sem)
         , m_posted(posted)
+        , m_sleep(this, ms)
     {
         m_task = task;
         m_task->m_task = this;
 
-        Fiber::sleep(ms, this);
+        // The timer entry is embedded: a timed wait allocates only the Timer.
+        Fiber::sleep_with_token(ms, this, &m_sleep);
     }
 
 public:
@@ -42,6 +45,7 @@ public:
 private:
     Semaphore* m_sem;
     bool& m_posted;
+    SleepToken m_sleep;
 };
 
 bool Semaphore::wait(int32_t ms)
