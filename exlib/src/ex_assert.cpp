@@ -7,8 +7,13 @@
  *  Stack trace implementation for ex_assert
  */
 
+#include "ex_assert.h"
+
 #include <stdio.h>
 #include <stdlib.h>
+
+#include <atomic>
+#include <thread>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -100,4 +105,128 @@ extern "C" void ex_print_stack_trace()
     // No backtrace support (e.g., musl libc on Alpine Linux)
     fprintf(stderr, "  (stack trace not available on this platform)\n");
 #endif
+}
+
+namespace {
+
+// Report dedup: once per call site.  A report sits on a path that can run in a
+// hot loop or on every shutdown, so printing the stack trace every time would
+// flood the log and slow the process down.
+const int kReportSites = 64;
+
+struct ReportSite {
+    const char* file;
+    int line;
+};
+
+ReportSite s_report_sites[kReportSites];
+int s_report_site_count = 0;
+std::atomic_flag s_report_lock = ATOMIC_FLAG_INIT;
+
+// Serializes the table: both users are rare (a failing site, or a test that
+// wants to observe a site again) and hold it for a handful of instructions.
+class ReportLock {
+public:
+    ReportLock()
+    {
+        while (s_report_lock.test_and_set(std::memory_order_acquire))
+            std::this_thread::yield();
+    }
+
+    ~ReportLock()
+    {
+        s_report_lock.clear(std::memory_order_release);
+    }
+};
+
+bool claim_report_site(const char* file, int line)
+{
+    ReportLock guard;
+
+    bool first = true;
+
+    for (int i = 0; i < s_report_site_count; i++) {
+        if (s_report_sites[i].file == file && s_report_sites[i].line == line) {
+            first = false;
+            break;
+        }
+    }
+
+    // A full table keeps reporting instead of silently dropping diagnostics.
+    if (first && s_report_site_count < kReportSites) {
+        s_report_sites[s_report_site_count].file = file;
+        s_report_sites[s_report_site_count].line = line;
+        s_report_site_count++;
+    }
+
+    return first;
+}
+
+void print_location(const char* title, const char* label, const char* what,
+    const char* file, int line, const char* func)
+{
+    fprintf(stderr, "\n");
+    fprintf(stderr, "================================================================================\n");
+    fprintf(stderr, "!!! %s !!!\n", title);
+    fprintf(stderr, "  %s%s\n", label, what);
+    fprintf(stderr, "  Location:  %s:%d\n", file, line);
+    fprintf(stderr, "  Function:  %s\n", func);
+    fprintf(stderr, "--------------------------------------------------------------------------------\n");
+    fprintf(stderr, "Native Stack Trace:\n");
+    ex_print_stack_trace();
+    fprintf(stderr, "================================================================================\n");
+    fprintf(stderr, "\n");
+    fflush(stderr);
+}
+
+ex_assert_hook s_assert_hook = NULL;
+ex_report_hook s_report_hook = NULL;
+
+} // namespace
+
+extern "C" void ex_set_assert_hook(ex_assert_hook hook)
+{
+    s_assert_hook = hook;
+}
+
+extern "C" void ex_set_report_hook(ex_report_hook hook)
+{
+    s_report_hook = hook;
+}
+
+extern "C" void ex_reset_report_sites()
+{
+    ReportLock guard;
+
+    s_report_site_count = 0;
+}
+
+extern "C" void ex_fail_assert(const char* expr, const char* file, int line,
+    const char* func)
+{
+    ex_assert_hook hook = s_assert_hook;
+
+    if (hook) {
+        hook(expr, file, line, func);
+        return;
+    }
+
+    print_location("ASSERTION FAILED", "Condition: ", expr, file, line, func);
+    abort();
+}
+
+extern "C" void ex_fail_report(const char* what, const char* file, int line,
+    const char* func)
+{
+    if (!claim_report_site(file, line))
+        return;
+
+    ex_report_hook hook = s_report_hook;
+
+    if (hook) {
+        hook(what, file, line, func);
+        return;
+    }
+
+    print_location("EXLIB REPORT", "What:      ", what, file, line, func);
 }

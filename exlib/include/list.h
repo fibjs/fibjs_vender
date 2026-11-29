@@ -18,7 +18,7 @@ public:
     linkitem()
         : m_next(0)
         , m_prev(0)
-#ifdef DEBUG
+#if EXLIB_DEBUG
         , m_inlist(0)
 #endif
     {
@@ -27,7 +27,7 @@ public:
 public:
     linkitem* m_next;
     linkitem* m_prev;
-#ifdef DEBUG
+#if EXLIB_DEBUG
     void* m_inlist;
 #endif
 };
@@ -56,7 +56,7 @@ public:
 
         m_first = pNew;
 
-#ifdef DEBUG
+#if EXLIB_DEBUG
         pNew->m_inlist = this;
 #endif
 
@@ -77,7 +77,7 @@ public:
 
         m_last = pNew;
 
-#ifdef DEBUG
+#if EXLIB_DEBUG
         pNew->m_inlist = this;
 #endif
 
@@ -100,7 +100,7 @@ public:
             } else
                 m_last = 0;
 
-#ifdef DEBUG
+#if EXLIB_DEBUG
             pNow->m_inlist = 0;
 #endif
 
@@ -126,7 +126,7 @@ public:
             } else
                 m_first = 0;
 
-#ifdef DEBUG
+#if EXLIB_DEBUG
             pNow->m_inlist = 0;
 #endif
 
@@ -162,7 +162,7 @@ public:
         if (m_last == o)
             m_last = (T*)p2;
 
-#ifdef DEBUG
+#if EXLIB_DEBUG
         o->m_inlist = 0;
 #endif
 
@@ -177,7 +177,7 @@ public:
         list.m_last = m_last;
         list.m_count = m_count;
 
-#ifdef DEBUG
+#if EXLIB_DEBUG
         T* p = m_first;
         while (p) {
             ex_assert(p->m_inlist == this);
