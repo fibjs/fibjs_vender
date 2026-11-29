@@ -102,7 +102,8 @@ static volatile int s_shutdown_probe_runs = 0;
 
 static void shutdown_probe(void* p)
 {
-    s_shutdown_probe_runs++;
+    // Plain read/store: C++20 deprecates ++ on a volatile counter.
+    s_shutdown_probe_runs = s_shutdown_probe_runs + 1;
 }
 
 // shutdown() must not drop work that is already queued: the thread drains its

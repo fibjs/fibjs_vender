@@ -42,7 +42,8 @@ TEST(exlib_qstring, share_buffer)
     str1 = str;
     GTEST_ASSERT_EQ(str.c_str(), str1.c_str());
 
-    char* p = str.data();
+    // The read is what the test checks (it must not copy), the value is not.
+    [[maybe_unused]] char* p = str.data();
     GTEST_ASSERT_NE(str.c_str(), str1.c_str());
 }
 
@@ -53,7 +54,7 @@ TEST(exlib_qstring, operator)
 
     GTEST_ASSERT_EQ(str.c_str(), str1.c_str());
 
-    char ch = *str.c_str();
+    [[maybe_unused]] char ch = *str.c_str();
     GTEST_ASSERT_EQ(str.c_str(), str1.c_str());
 }
 
@@ -65,7 +66,7 @@ TEST(exlib_qstring, huge_string)
 
     GTEST_ASSERT_EQ(str.c_str(), str1.c_str());
 
-    char* p = str1.data();
+    [[maybe_unused]] char* p = str1.data();
     GTEST_ASSERT_NE(str.c_str(), str1.c_str());
     // GTEST_ASSERT_EQ(str[0], str1[0]);
 }
@@ -98,7 +99,7 @@ TEST(exlib_qstring, operator_brackets_read_no_copy)
 
     // Multiple reads should not trigger copy
     for (int i = 0; i < 5; i++) {
-        char c = str[i];
+        [[maybe_unused]] char c = str[i];
         GTEST_ASSERT_EQ(str.c_str(), str_copy.c_str()); // Buffers still shared
     }
 }
@@ -359,30 +360,30 @@ TEST(exlib_qstring, operator_subscript_extensive_read_scenarios)
     // Scenario 3: Comparison operations (implicit conversion)
     bool comp1 = (str[0] == 'c'); // Should not trigger copy
     bool comp2 = (str[5] != 'x'); // Should not trigger copy
-    bool comp3 = (str[15] >= 'a'); // Should not trigger copy
-    bool comp4 = (str[25] <= 'z'); // Should not trigger copy
+    [[maybe_unused]] bool comp3 = (str[15] >= 'a'); // Should not trigger copy
+    [[maybe_unused]] bool comp4 = (str[25] <= 'z'); // Should not trigger copy
 
     GTEST_ASSERT_EQ(str.c_str(), original_ptr);
     GTEST_ASSERT_EQ(str.c_str(), str_copy.c_str());
 
     // Scenario 4: Arithmetic operations (implicit conversion)
-    int sum = str[0] + str[1] + str[2]; // Should not trigger copy
-    int diff = str[10] - str[11]; // Should not trigger copy
-    int product = str[20] * 2; // Should not trigger copy
+    [[maybe_unused]] int sum = str[0] + str[1] + str[2]; // Should not trigger copy
+    [[maybe_unused]] int diff = str[10] - str[11]; // Should not trigger copy
+    [[maybe_unused]] int product = str[20] * 2; // Should not trigger copy
 
     GTEST_ASSERT_EQ(str.c_str(), original_ptr);
     GTEST_ASSERT_EQ(str.c_str(), str_copy.c_str());
 
     // Scenario 5: Bitwise operations (implicit conversion)
-    char masked = str[30] & 0x7F; // Should not trigger copy
-    char shifted = str[35] >> 1; // Should not trigger copy
-    char xored = str[40] ^ 0xFF; // Should not trigger copy
+    [[maybe_unused]] char masked = str[30] & 0x7F; // Should not trigger copy
+    [[maybe_unused]] char shifted = str[35] >> 1; // Should not trigger copy
+    [[maybe_unused]] char xored = str[40] ^ 0xFF; // Should not trigger copy
 
     GTEST_ASSERT_EQ(str.c_str(), original_ptr);
     GTEST_ASSERT_EQ(str.c_str(), str_copy.c_str());
 
     // Scenario 6: Conditional expressions
-    char conditional = (str[45] > 'n') ? str[46] : str[47]; // Should not trigger copy
+    [[maybe_unused]] char conditional = (str[45] > 'n') ? str[46] : str[47]; // Should not trigger copy
 
     GTEST_ASSERT_EQ(str.c_str(), original_ptr);
     GTEST_ASSERT_EQ(str.c_str(), str_copy.c_str());
@@ -405,9 +406,9 @@ TEST(exlib_qstring, operator_subscript_complex_read_expressions)
     GTEST_ASSERT_EQ(str.c_str(), str_copy.c_str());
 
     // Complex expressions involving multiple reads
-    bool expr1 = (str[0] == str[10]) && (str[5] != str[15]); // Multiple reads in boolean expression
-    char expr2 = str[20] > str[25] ? str[30] : str[35]; // Conditional with multiple reads
-    int expr3 = (str[40] - 'a') + (str[45] - 'a') + (str[50] - 'a'); // Arithmetic with multiple reads
+    [[maybe_unused]] bool expr1 = (str[0] == str[10]) && (str[5] != str[15]); // Multiple reads in boolean expression
+    [[maybe_unused]] char expr2 = str[20] > str[25] ? str[30] : str[35]; // Conditional with multiple reads
+    [[maybe_unused]] int expr3 = (str[40] - 'a') + (str[45] - 'a') + (str[50] - 'a'); // Arithmetic with multiple reads
 
     // All reads should not trigger copy
     GTEST_ASSERT_EQ(str.c_str(), original_ptr);
@@ -424,7 +425,7 @@ TEST(exlib_qstring, operator_subscript_complex_read_expressions)
         return (a != b) && (b != c) && (a != c);
     };
 
-    bool func_result = process_chars(str[60], str[65], str[70]);
+    [[maybe_unused]] bool func_result = process_chars(str[60], str[65], str[70]);
 
     GTEST_ASSERT_EQ(str.c_str(), original_ptr);
     GTEST_ASSERT_EQ(str.c_str(), str_copy.c_str());
@@ -445,9 +446,9 @@ TEST(exlib_qstring, operator_subscript_read_vs_write_clear_distinction)
     // === READ OPERATIONS (should NOT trigger copy) ===
 
     // 1. Direct assignment to variable (implicit conversion)
-    char c1 = str[0];
-    char c2 = str[10];
-    char c3 = str[20];
+    [[maybe_unused]] char c1 = str[0];
+    [[maybe_unused]] char c2 = str[10];
+    [[maybe_unused]] char c3 = str[20];
 
     GTEST_ASSERT_EQ(str.c_str(), original_ptr);
     GTEST_ASSERT_EQ(str.c_str(), str_copy.c_str());
@@ -455,7 +456,7 @@ TEST(exlib_qstring, operator_subscript_read_vs_write_clear_distinction)
     // 2. Use in expressions (implicit conversion)
     if (str[30] > 'a') {
         // This read should not trigger copy
-        char temp = str[31];
+        [[maybe_unused]] char temp = str[31];
     }
 
     GTEST_ASSERT_EQ(str.c_str(), original_ptr);
@@ -463,8 +464,8 @@ TEST(exlib_qstring, operator_subscript_read_vs_write_clear_distinction)
 
     // 3. Function parameters (implicit conversion)
     auto test_char = [](char ch) { return ch != '\0'; };
-    bool valid1 = test_char(str[40]);
-    bool valid2 = test_char(str[50]);
+    [[maybe_unused]] bool valid1 = test_char(str[40]);
+    [[maybe_unused]] bool valid2 = test_char(str[50]);
 
     GTEST_ASSERT_EQ(str.c_str(), original_ptr);
     GTEST_ASSERT_EQ(str.c_str(), str_copy.c_str());
@@ -502,8 +503,8 @@ TEST(exlib_qstring, operator_subscript_read_vs_write_clear_distinction)
 
     // After copy, reads should not cause additional copies
     const char* post_copy_ptr = str.c_str();
-    char post_c1 = str[1];
-    char post_c2 = str[2];
+    [[maybe_unused]] char post_c1 = str[1];
+    [[maybe_unused]] char post_c2 = str[2];
 
     GTEST_ASSERT_EQ(str.c_str(), post_copy_ptr); // No additional copy
 
@@ -524,7 +525,7 @@ TEST(exlib_qstring, operator_subscript_read_only_stress_test)
     GTEST_ASSERT_EQ(str.c_str(), str_copy.c_str());
 
     // Perform 1000 read operations
-    char sum = 0;
+    [[maybe_unused]] char sum = 0;
     for (int i = 0; i < 75; i++) { // 75 characters available
         sum += str[i]; // Each read should not trigger copy
 
@@ -535,14 +536,14 @@ TEST(exlib_qstring, operator_subscript_read_only_stress_test)
 
     // Additional complex read patterns
     for (int i = 0; i < 25; i++) {
-        char c1 = str[i];
-        char c2 = str[i + 25];
-        char c3 = str[i + 50];
+        [[maybe_unused]] char c1 = str[i];
+        [[maybe_unused]] char c2 = str[i + 25];
+        [[maybe_unused]] char c3 = str[i + 50];
 
         // Use the characters in various ways
-        bool test1 = (c1 != c2);
-        bool test2 = (c2 != c3);
-        bool test3 = (c1 == c3);
+        [[maybe_unused]] bool test1 = (c1 != c2);
+        [[maybe_unused]] bool test2 = (c2 != c3);
+        [[maybe_unused]] bool test3 = (c1 == c3);
 
         // Verify still no copy
         GTEST_ASSERT_EQ(str.c_str(), original_ptr);
@@ -584,10 +585,10 @@ TEST(exlib_qstring, operator_subscript_mixed_scenarios_cow_timing)
     GTEST_ASSERT_EQ(copy3.c_str(), shared_ptr);
 
     // Read from all copies - should not trigger any copy
-    char c1 = str[0];
-    char c2 = copy1[10];
-    char c3 = copy2[20];
-    char c4 = copy3[30];
+    [[maybe_unused]] char c1 = str[0];
+    [[maybe_unused]] char c2 = copy1[10];
+    [[maybe_unused]] char c3 = copy2[20];
+    [[maybe_unused]] char c4 = copy3[30];
 
     // All should still share
     GTEST_ASSERT_EQ(str.c_str(), shared_ptr);
@@ -605,7 +606,7 @@ TEST(exlib_qstring, operator_subscript_mixed_scenarios_cow_timing)
 
     // Read from copy1 after its copy - should not trigger additional copy
     const char* copy1_ptr = copy1.c_str();
-    char copy1_c = copy1[5];
+    [[maybe_unused]] char copy1_c = copy1[5];
     GTEST_ASSERT_EQ(copy1.c_str(), copy1_ptr); // No additional copy
 
     // Write to copy2 - should trigger copy for copy2 only
@@ -623,7 +624,7 @@ TEST(exlib_qstring, operator_subscript_mixed_scenarios_cow_timing)
     GTEST_ASSERT_EQ(copy3[0], 'm'); // Original unchanged
 
     // Final read operations should not trigger any copies
-    char final_reads[4] = {
+    [[maybe_unused]] char final_reads[4] = {
         str[40], // Read from still-shared str
         copy1[41], // Read from copied copy1
         copy2[42], // Read from copied copy2
@@ -695,16 +696,16 @@ TEST(exlib_qstring, operator_subscript_proxy_lifetime_and_behavior)
     auto proxy2 = str[10]; // CharProxy object
 
     // Reading from proxy should not trigger copy
-    char c1 = proxy1; // Implicit conversion to char
-    char c2 = proxy2; // Implicit conversion to char
+    [[maybe_unused]] char c1 = proxy1; // Implicit conversion to char
+    [[maybe_unused]] char c2 = proxy2; // Implicit conversion to char
 
     GTEST_ASSERT_EQ(str.c_str(), original_ptr);
     GTEST_ASSERT_EQ(str.c_str(), str_copy.c_str());
 
     // Use proxy in expressions (should use implicit conversion)
-    bool test1 = (proxy1 == 'p');
-    bool test2 = (proxy2 != 'x');
-    int sum = proxy1 + proxy2;
+    [[maybe_unused]] bool test1 = (proxy1 == 'p');
+    [[maybe_unused]] bool test2 = (proxy2 != 'x');
+    [[maybe_unused]] int sum = proxy1 + proxy2;
 
     GTEST_ASSERT_EQ(str.c_str(), original_ptr);
     GTEST_ASSERT_EQ(str.c_str(), str_copy.c_str());
@@ -719,8 +720,8 @@ TEST(exlib_qstring, operator_subscript_proxy_lifetime_and_behavior)
     proxy2 = 'R'; // Should not trigger additional copy
 
     const char* post_copy_ptr = str.c_str();
-    char c3 = proxy1; // Should not trigger additional copy
-    char c4 = proxy2; // Should not trigger additional copy
+    [[maybe_unused]] char c3 = proxy1; // Should not trigger additional copy
+    [[maybe_unused]] char c4 = proxy2; // Should not trigger additional copy
 
     GTEST_ASSERT_EQ(str.c_str(), post_copy_ptr);
 
@@ -1869,7 +1870,7 @@ TEST(exlib_qstring, reserve_bug_reproduction)
     GTEST_ASSERT_EQ(str.length(), 0);
     GTEST_ASSERT_GE(str.capacity(), 0);
 
-    size_t initial_capacity = str.capacity();
+    [[maybe_unused]] size_t initial_capacity = str.capacity();
 
     // Reserve space - should only change capacity, NOT length
     str.reserve(50);

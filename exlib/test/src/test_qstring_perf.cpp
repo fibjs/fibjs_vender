@@ -26,8 +26,30 @@
 
 namespace {
 
+// C++20 deprecates ++/-- and compound assignment on volatile objects.  Both
+// counters have to stay volatile so the measured loops cannot be optimized away,
+// so they are updated with plain reads and stores instead.
 volatile size_t g_sink;
-volatile size_t g_phase;
+
+struct phase_counter {
+    volatile size_t value = 0;
+
+    // Post-increment returning the previous value, so `g_phase++ & 1` keeps
+    // alternating the buffer offset between two alignments.
+    size_t operator++(int)
+    {
+        size_t current = value;
+        value = current + 1;
+        return current;
+    }
+};
+
+static phase_counter g_phase;
+
+static void sink_add(size_t value)
+{
+    g_sink = g_sink + value;
+}
 
 static double now_sec()
 {
@@ -50,7 +72,7 @@ static void bench(const char* label, size_t bytes_per_call, F&& f)
         for (size_t i = 0; i < iters; i++)
             acc += f();
         dt = now_sec() - t0;
-        g_sink += acc;
+        sink_add(acc);
 
         if (dt > 0.01 || iters > ((size_t)1 << 24))
             break;
