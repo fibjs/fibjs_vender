@@ -13,7 +13,63 @@
 #include <atomic>
 #include <thread>
 
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif
+
 namespace exlib {
+
+// A short, architecture specific hint that this thread is spinning on a lock it
+// does not own.  It avoids the pipeline flush and the cache line hammering of a
+// naked test_and_set loop without entering the kernel.
+//
+// Every architecture the build supports (BUILD_ARCH in
+// vender/build_tools/cmake/config.cmake: x64, ia32, arm, arm64, mips64, ppc64,
+// riscv64, loong64, loong64ow, s390x) is covered, plus a fallback for anything
+// newer.  A target without a hint still compiles: the hint is only a hint, and
+// spinlock::lock() falls back to std::this_thread::yield() after kSpinLimit
+// spins anyway.
+inline void cpu_pause()
+{
+#if defined(_MSC_VER)
+    // MSVC compatible toolchains, clang-cl included.  These do not accept GNU
+    // asm, the hint has to come from an intrinsic.
+#if defined(_M_IX86) || defined(_M_X64)
+    _mm_pause();
+#elif defined(_M_ARM64) || defined(_M_ARM)
+    __yield();
+#else
+    // Any other MSVC target (IA64): there is no hint intrinsic that can be named
+    // portably, so the body stays empty and the loop relies on yield().
+#endif
+#elif defined(__i386__) || defined(__x86_64__)
+    __asm__ __volatile__("pause" ::: "memory");
+#elif defined(__aarch64__) || (defined(__arm__) && (!defined(__ARM_ARCH) || (__ARM_ARCH >= 7)))
+    // ARMv7 and ARMv8 provide the yield hint; older ARM cores have no
+    // equivalent, and "yield" would not even assemble for them.
+    __asm__ __volatile__("yield" ::: "memory");
+#elif defined(__mips__) && defined(__mips_isa_rev) && (__mips_isa_rev >= 2)
+    // pause exists from MIPS32/64 release 2 on (the linux-mips64 builder targets
+    // mips64el r2); an older ISA would not assemble it.
+    __asm__ __volatile__("pause" ::: "memory");
+#elif defined(__powerpc__) || defined(__powerpc64__) || defined(__ppc__) || defined(__ppc)
+    // PowerPC spin loop hint (register numbers only, "%" is an asm escape).
+    __asm__ __volatile__("or 27,27,27" ::: "memory");
+#elif defined(__riscv)
+    // Zihintpause is an extension, not part of the rv64gc the builder targets, so
+    // the two byte nop acts as the pipeline hint instead of "pause".
+    __asm__ __volatile__("nop" ::: "memory");
+#elif defined(__loongarch__) || defined(__loongarch64)
+    // Relaxed data barrier, the LoongArch spin loop hint.
+    __asm__ __volatile__("dbar 0" ::: "memory");
+#elif defined(__GNUC__) || defined(__clang__)
+    // s390x, wasm and anything newer: keep the compiler from collapsing the loop
+    // into one uninterruptible test_and_set.
+    __asm__ __volatile__("" ::: "memory");
+#else
+    // Unknown compiler and architecture: nothing portable to emit.
+#endif
+}
 
 class atomic {
 public:
@@ -131,8 +187,21 @@ class spinlock {
 public:
     void lock()
     {
-        while (locked.test_and_set(std::memory_order_acquire))
-            std::this_thread::yield();
+        // A holder keeps the flag for a few instructions only, so pausing for
+        // a short while almost always wins.  sched_yield() is the fallback for
+        // a real contention window, not the first reaction: it is a syscall and
+        // it gives up the whole time slice.
+        int32_t spins = 0;
+
+        while (locked.test_and_set(std::memory_order_acquire)) {
+            if (spins < kSpinLimit) {
+                spins++;
+                cpu_pause();
+            } else {
+                std::this_thread::yield();
+                spins = 0;
+            }
+        }
     }
 
     void unlock()
@@ -141,6 +210,8 @@ public:
     }
 
 private:
+    static const int32_t kSpinLimit = 100;
+
     std::atomic_flag locked = ATOMIC_FLAG_INIT;
 };
 }

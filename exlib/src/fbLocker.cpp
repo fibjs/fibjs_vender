@@ -62,7 +62,7 @@ bool Locker::trylock(Task_base* current)
 
 void Locker::unlock(Task_base* current)
 {
-#ifdef DEBUG
+#if EXLIB_DEBUG
     if (current == 0)
         current = Thread_base::current();
 #endif

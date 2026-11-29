@@ -336,8 +336,17 @@ public:
     }
 
 private:
+    // m_semBlockLock is not a plain mutex but a permit transfer: notify() leaves
+    // it held and the last woken waiter releases it, and a waiter may run
+    // m_semBlockQueue.wait() while holding it.  It has to stay a semaphore; a
+    // spinlock here would deadlock against a waiter that suspends on the same
+    // service thread.
     Semaphore m_semBlockLock;
     Semaphore m_semBlockQueue;
+    // Must stay a (fiber aware) Locker: notify() takes it before waiting on
+    // m_semBlockLock, so a fiber may be suspended while holding this.  A
+    // spinlock would block the whole service thread until the suspended holder
+    // runs again.
     Locker m_mtxUnblockLock;
     int32_t m_nWaitersGone = 0;
     int32_t m_nWaitersBlocked = 0;
@@ -386,6 +395,8 @@ typedef void (*fiber_func)(void*);
 
 class Service;
 
+class SleepToken;
+
 class Fiber : public Thread_base {
 public:
     Fiber(Service* pService, fiber_func func, void* data)
@@ -424,6 +435,11 @@ public:
     static void sleep(int32_t ms, Task_base* now = 0);
     static void cancel_sleep(Task_base* now);
 
+    // Internal: pause `now` using a token the caller owns (it must stay alive
+    // until the timer thread consumed it).  Only for non fiber units; a fiber
+    // needs the switch context callback its own token carries.
+    static void sleep_with_token(int32_t ms, Task_base* now, SleepToken* token);
+
 public:
     void* m_ctx;
     Event m_joins;
@@ -432,7 +448,7 @@ public:
     void* m_data;
     char name_[16];
 
-#ifdef DEBUG
+#if EXLIB_DEBUG
     linkitem m_link;
 #endif
 };

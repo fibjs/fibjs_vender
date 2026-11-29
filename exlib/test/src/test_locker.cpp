@@ -1,0 +1,493 @@
+/*
+ * exlib::Locker is the fiber aware mutex every other synchronization
+ * primitive is built on:
+ *
+ *   lock()    -> spinlock protected state, and on contention the waiter is
+ *                queued and suspended; unlock() hands ownership directly to
+ *                the head of the queue and resumes it.
+ *   unlock()  -> --count, then either m_locker = next waiter (count = 1) or
+ *                clear the owner.
+ *
+ * The tests pin down the contract rather than the implementation:
+ *   - basic / recursive / try / owned semantics for both locker flavours,
+ *   - mutual exclusion with a suspend inside the critical section, so a second
+ *     owner would lose an update immediately,
+ *   - FIFO handoff, observable through count() (the number of blocked
+ *     waiters),
+ *   - both waiter kinds, fibers (cooperative) and native threads (real
+ *     parallelism, one OS thread each).
+ */
+
+#include "gtest/gtest.h"
+#include "test_sync_util.h"
+
+#include "exlib/include/service.h"
+
+// ------------------------------------------------------------ basic contract
+
+TEST(exlib_locker, starts_unlocked)
+{
+    exlib::Locker lock;
+
+    EXPECT_FALSE(lock.owned());
+    EXPECT_EQ(lock.count(), 0);
+
+    EXPECT_TRUE(lock.trylock());
+    EXPECT_TRUE(lock.owned());
+    lock.unlock();
+
+    EXPECT_FALSE(lock.owned());
+}
+
+TEST(exlib_locker, uncontended_lock_succeeds_immediately)
+{
+    exlib::Locker lock;
+
+    // true == "acquired without blocking"; the blocked path reports false.
+    EXPECT_TRUE(lock.lock());
+    lock.unlock();
+    EXPECT_TRUE(lock.lock());
+    lock.unlock();
+}
+
+TEST(exlib_locker, recursive_by_default)
+{
+    exlib::Locker lock;
+
+    EXPECT_TRUE(lock.lock());
+    EXPECT_TRUE(lock.lock());
+    EXPECT_TRUE(lock.trylock());
+    EXPECT_TRUE(lock.owned());
+
+    lock.unlock();
+    lock.unlock();
+    lock.unlock();
+
+    EXPECT_FALSE(lock.owned());
+
+    // All nesting levels gone: another acquire takes the plain path again.
+    EXPECT_TRUE(lock.trylock());
+    lock.unlock();
+}
+
+TEST(exlib_locker, non_recursive_refuses_reentry)
+{
+    exlib::Locker lock(false);
+
+    EXPECT_TRUE(lock.trylock());
+    // canlock() rejects the owner when !m_recursive; trylock must report it
+    // instead of blocking (a blocking second lock would deadlock by design).
+    EXPECT_FALSE(lock.trylock());
+    lock.unlock();
+
+    EXPECT_TRUE(lock.trylock());
+    lock.unlock();
+}
+
+TEST(exlib_locker, auto_locker_unlocks_at_scope_exit)
+{
+    exlib::Locker lock;
+
+    {
+        exlib::autoLocker guard(lock);
+        EXPECT_TRUE(lock.owned());
+    }
+
+    EXPECT_FALSE(lock.owned());
+}
+
+// -------------------------------------------------- contention between fibers
+
+static const int kContenders = 4;
+static const int kFiberRounds = 200;
+static const int kThreadRounds = 100;
+
+struct CounterProbe {
+    exlib::Locker* lock;
+    volatile int* counter;
+    exlib::atomic* done;
+    int rounds;
+};
+
+static CounterProbe s_counter_probes[kContenders];
+
+// Runs on a fiber and on a native thread: sleep(0) suspends a fiber (handing the
+// service thread to the next contender) and yields a native thread, so both
+// kinds give up the CPU while owning the lock.
+static void counter_contender(void* p)
+{
+    CounterProbe* probe = (CounterProbe*)p;
+
+    for (int i = 0; i < probe->rounds; i++) {
+        probe->lock->lock();
+
+        int v = *probe->counter;
+        // Suspend while owning the lock: the scheduler runs the other
+        // contenders here, so a second owner would read the same value and the
+        // final count comes out short.
+        exlib::Fiber::sleep(0);
+        *probe->counter = v + 1;
+
+        probe->lock->unlock();
+    }
+
+    probe->done->inc();
+}
+
+TEST(exlib_locker, mutual_exclusion_between_fibers)
+{
+    exlib::Locker lock;
+    volatile int counter = 0;
+    exlib::atomic done;
+
+    for (int i = 0; i < kContenders; i++) {
+        s_counter_probes[i].lock = &lock;
+        s_counter_probes[i].counter = &counter;
+        s_counter_probes[i].done = &done;
+        s_counter_probes[i].rounds = kFiberRounds;
+
+        exlib::Service::CreateFiber(counter_contender, &s_counter_probes[i],
+            128 * 1024, "locker-counter");
+    }
+
+    ASSERT_TRUE(sync_wait_until([&] { return done.value() == kContenders; }, 30000));
+
+    EXPECT_EQ(counter, kContenders * kFiberRounds);
+    EXPECT_EQ(lock.count(), 0);
+    EXPECT_FALSE(lock.owned());
+}
+
+TEST(exlib_locker, mutual_exclusion_between_threads)
+{
+    exlib::Locker lock;
+    volatile int counter = 0;
+    exlib::atomic done;
+    exlib::Thread_base* threads[kContenders];
+
+    for (int i = 0; i < kContenders; i++) {
+        s_counter_probes[i].lock = &lock;
+        s_counter_probes[i].counter = &counter;
+        s_counter_probes[i].done = &done;
+        s_counter_probes[i].rounds = kThreadRounds;
+        threads[i] = NULL;
+
+        exlib::OSThread::Create(counter_contender, &s_counter_probes[i], &threads[i]);
+    }
+
+    for (int i = 0; i < kContenders; i++) {
+        threads[i]->join();
+        threads[i]->Unref();
+    }
+
+    EXPECT_EQ(counter, kContenders * kThreadRounds);
+    EXPECT_EQ(lock.count(), 0);
+}
+
+// ------------------------------------------------------------- handoff order
+
+static const int kFifoWaiters = 4;
+
+struct FifoState {
+    exlib::Locker lock;
+    exlib::atomic seq;
+    volatile int order[kFifoWaiters];
+    exlib::atomic done;
+};
+
+static FifoState s_fifo;
+
+struct FifoWaiter {
+    int index;
+};
+
+static FifoWaiter s_fifo_waiters[kFifoWaiters];
+
+static void fifo_waiter(void* p)
+{
+    FifoWaiter* waiter = (FifoWaiter*)p;
+
+    s_fifo.lock.lock(); // blocks behind the test fiber
+
+    int slot = (int)s_fifo.seq.inc() - 1;
+    s_fifo.order[slot] = waiter->index;
+
+    // Keep the critical section open across a suspend so the next owner would
+    // overlap if the handoff were broken.
+    exlib::Fiber::sleep(0);
+
+    s_fifo.lock.unlock();
+    s_fifo.done.inc();
+}
+
+TEST(exlib_locker, waiters_are_handed_the_lock_in_fifo_order)
+{
+    s_fifo.seq = 0;
+    s_fifo.done = 0;
+    for (int i = 0; i < kFifoWaiters; i++)
+        s_fifo.order[i] = -1;
+
+    s_fifo.lock.lock();
+
+    for (int i = 0; i < kFifoWaiters; i++) {
+        s_fifo_waiters[i].index = i;
+        exlib::Service::CreateFiber(fifo_waiter, &s_fifo_waiters[i],
+            128 * 1024, "locker-fifo");
+
+        // count() is the number of blocked waiters: once it grew, this fiber is
+        // parked behind the previous ones and the queue order is fixed.
+        ASSERT_TRUE(sync_wait_until([&] { return s_fifo.lock.count() == i + 1; }, 5000));
+    }
+
+    s_fifo.lock.unlock();
+
+    ASSERT_TRUE(sync_wait_until([&] { return s_fifo.done.value() == kFifoWaiters; }, 30000));
+
+    for (int i = 0; i < kFifoWaiters; i++)
+        EXPECT_EQ(s_fifo.order[i], i);
+
+    EXPECT_EQ(s_fifo.lock.count(), 0);
+}
+
+// ------------------------------------------------------- blocked lock result
+
+struct WakeProbe {
+    exlib::Locker* lock;
+    exlib::atomic ret; // 1: acquired on the spot, 0: had to wait
+    exlib::atomic owned;
+    exlib::atomic done;
+};
+
+static WakeProbe s_wake_probe;
+
+static void wake_waiter(void* p)
+{
+    WakeProbe* probe = (WakeProbe*)p;
+
+    bool ret = probe->lock->lock();
+    probe->ret = ret ? 1 : 0;
+    probe->owned = probe->lock->owned() ? 1 : 0;
+    probe->lock->unlock();
+
+    probe->done.inc();
+}
+
+TEST(exlib_locker, blocking_lock_returns_false_and_hands_ownership_over)
+{
+    exlib::Locker lock;
+
+    s_wake_probe.lock = &lock;
+    s_wake_probe.ret = 2;
+    s_wake_probe.owned = 2;
+    s_wake_probe.done = 0;
+
+    lock.lock();
+    exlib::Service::CreateFiber(wake_waiter, &s_wake_probe, 128 * 1024, "locker-wake");
+
+    ASSERT_TRUE(sync_wait_until([&] { return lock.count() == 1; }, 5000));
+    EXPECT_EQ(s_wake_probe.done.value(), 0);
+
+    lock.unlock();
+
+    ASSERT_TRUE(sync_wait_until([&] { return s_wake_probe.done.value() == 1; }, 10000));
+    // The woken fiber is the new owner: lock() reported "waited", and the
+    // ownership was transferred, not re-acquired.
+    EXPECT_EQ(s_wake_probe.ret.value(), 0);
+    EXPECT_EQ(s_wake_probe.owned.value(), 1);
+    EXPECT_FALSE(lock.owned());
+}
+
+// ------------------------------------------------------ trylock from a thread
+
+struct TryProbe {
+    exlib::Locker* lock;
+    bool acquired;
+    bool owned_seen;
+};
+
+static void trylock_once(void* p)
+{
+    TryProbe* probe = (TryProbe*)p;
+
+    probe->owned_seen = probe->lock->owned();
+    probe->acquired = probe->lock->trylock();
+    if (probe->acquired)
+        probe->lock->unlock();
+}
+
+TEST(exlib_locker, trylock_reports_an_owner_from_another_thread)
+{
+    exlib::Locker lock;
+    TryProbe probe;
+
+    probe.lock = &lock;
+    probe.acquired = true;
+    probe.owned_seen = true;
+
+    lock.lock();
+
+    sync_run_on_thread(trylock_once, &probe);
+    EXPECT_FALSE(probe.acquired);
+    // owned() is per waiter: a fiber owner is not "owned" for a thread.
+    EXPECT_FALSE(probe.owned_seen);
+
+    lock.unlock();
+
+    probe.acquired = false;
+    sync_run_on_thread(trylock_once, &probe);
+    EXPECT_TRUE(probe.acquired);
+    EXPECT_FALSE(probe.owned_seen);
+}
+
+TEST(exlib_locker, recursive_nesting_excludes_every_other_waiter)
+{
+    exlib::Locker lock;
+    TryProbe probe;
+
+    probe.lock = &lock;
+
+    lock.lock();
+    lock.lock();
+    lock.lock();
+
+    probe.acquired = true;
+    sync_run_on_thread(trylock_once, &probe);
+    EXPECT_FALSE(probe.acquired);
+
+    lock.unlock();
+    lock.unlock();
+
+    probe.acquired = true;
+    sync_run_on_thread(trylock_once, &probe);
+    EXPECT_FALSE(probe.acquired);
+
+    lock.unlock();
+
+    probe.acquired = false;
+    sync_run_on_thread(trylock_once, &probe);
+    EXPECT_TRUE(probe.acquired);
+}
+
+// ---------------------------------------------------------- mixed unit kinds
+
+// A Locker has one waiter queue regardless of the kind of its waiters.  A fiber
+// that suspends while owning it and a native thread that is descheduled must
+// exclude each other exactly like two fibers or two threads do.
+static const int kMixedFibers = 2;
+static const int kMixedThreads = 2;
+static const int kMixedRounds = 100;
+
+TEST(exlib_locker, mixed_fiber_and_thread_contenders_are_excluded)
+{
+    exlib::Locker lock;
+    volatile int counter = 0;
+    exlib::atomic done;
+
+    exlib::Thread_base* threads[kMixedThreads];
+
+    for (int i = 0; i < kMixedFibers + kMixedThreads; i++) {
+        s_counter_probes[i].lock = &lock;
+        s_counter_probes[i].counter = &counter;
+        s_counter_probes[i].done = &done;
+        s_counter_probes[i].rounds = kMixedRounds;
+    }
+
+    for (int i = 0; i < kMixedFibers; i++)
+        exlib::Service::CreateFiber(counter_contender, &s_counter_probes[i],
+            128 * 1024, "locker-mixed-f");
+
+    for (int i = kMixedFibers; i < kMixedFibers + kMixedThreads; i++) {
+        threads[i - kMixedFibers] = NULL;
+        exlib::OSThread::Create(counter_contender, &s_counter_probes[i],
+            &threads[i - kMixedFibers]);
+    }
+
+    ASSERT_TRUE(sync_wait_until(
+        [&] { return done.value() == kMixedFibers + kMixedThreads; }, 30000));
+
+    for (int i = 0; i < kMixedThreads; i++) {
+        threads[i]->join();
+        threads[i]->Unref();
+    }
+
+    EXPECT_EQ(counter, (kMixedFibers + kMixedThreads) * kMixedRounds);
+    EXPECT_EQ(lock.count(), 0);
+    EXPECT_FALSE(lock.owned());
+}
+
+namespace {
+
+struct CrossWaiter {
+    exlib::Locker* lock;
+    exlib::atomic* seq;
+    volatile int* order;
+    exlib::atomic* done;
+    int index;
+};
+
+static CrossWaiter s_cross[3];
+
+static void cross_waiter(void* p)
+{
+    CrossWaiter* waiter = (CrossWaiter*)p;
+
+    waiter->lock->lock();
+
+    int slot = (int)waiter->seq->inc() - 1;
+    waiter->order[slot] = waiter->index;
+
+    // Keep the critical section open across a suspend so an overlapping owner
+    // would show up as two waiters in the same slot.
+    exlib::Fiber::sleep(0);
+
+    waiter->lock->unlock();
+    waiter->done->inc();
+}
+
+} // namespace
+
+// unlock() hands ownership to the head of the queue and resumes it through the
+// path that fits that unit (a service post for a fiber, a semaphore post for a
+// native thread).  The FIFO order has to hold across both kinds.
+TEST(exlib_locker, handoff_order_crosses_unit_kinds)
+{
+    exlib::Locker lock;
+    exlib::atomic seq;
+    exlib::atomic done;
+    volatile int order[3] = { -1, -1, -1 };
+    exlib::Thread_base* threads[2] = { NULL, NULL };
+
+    lock.lock();
+
+    for (int i = 0; i < 3; i++) {
+        s_cross[i].lock = &lock;
+        s_cross[i].seq = &seq;
+        s_cross[i].order = order;
+        s_cross[i].done = &done;
+        s_cross[i].index = i;
+    }
+
+    // thread, fiber, thread
+    exlib::OSThread::Create(cross_waiter, &s_cross[0], &threads[0]);
+    ASSERT_TRUE(sync_wait_until([&] { return lock.count() == 1; }, 5000));
+
+    exlib::Service::CreateFiber(cross_waiter, &s_cross[1], 128 * 1024, "locker-cross-f");
+    ASSERT_TRUE(sync_wait_until([&] { return lock.count() == 2; }, 5000));
+
+    exlib::OSThread::Create(cross_waiter, &s_cross[2], &threads[1]);
+    ASSERT_TRUE(sync_wait_until([&] { return lock.count() == 3; }, 5000));
+
+    lock.unlock();
+
+    ASSERT_TRUE(sync_wait_until([&] { return done.value() == 3; }, 20000));
+
+    for (int i = 0; i < 3; i++)
+        EXPECT_EQ(order[i], i);
+
+    for (int i = 0; i < 2; i++) {
+        threads[i]->join();
+        threads[i]->Unref();
+    }
+
+    EXPECT_EQ(lock.count(), 0);
+    EXPECT_FALSE(lock.owned());
+}
