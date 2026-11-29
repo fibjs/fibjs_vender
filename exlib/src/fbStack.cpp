@@ -171,6 +171,14 @@ void stack_delete_fiber(void* ctx)
     if (stack_carve_delete(ctx))
         return;
 
+    // A converted context (Service::main and every other unit that keeps the
+    // stack it already runs on) lives in a plain allocation, so
+    // stack_carve_delete() cannot find it - but its descriptor was registered
+    // under this pointer by bind_main_stack().  Dropping the entry here keeps
+    // the registry from describing a dead stack whose address range a later
+    // mapping (a fiber, a thread) can reuse.
+    stack_unregister(ctx);
+
     free(ctx);
 }
 
@@ -202,21 +210,19 @@ void stack_unregister(void* control_block)
 bool stack_lookup(uintptr_t addr, StackDescriptor& out)
 {
     bool found = false;
-    size_t n;
-
-    s_registry.lock.lock();
-    n = s_registry.stacks.size();
-    s_registry.lock.unlock();
 
     // Copy candidates first: lookups may be called from diagnostics while other
     // fibers register/unregister.
     std::vector<StackDescriptor> copy;
-    copy.reserve(n);
+
     s_registry.lock.lock();
     copy = s_registry.stacks;
     s_registry.lock.unlock();
 
-    for (size_t i = 0; i < copy.size(); i++) {
+    for (size_t i = copy.size(); i-- > 0;) {
+        // Newest first: a range that reuses a released address space (a fiber
+        // mapped where a thread stack used to be) is always registered later
+        // than the range it sits in, so the freshest match is the right one.
         if (copy[i].in_guard(addr) || copy[i].contains(addr)) {
             out = copy[i];
             found = true;
@@ -225,6 +231,15 @@ bool stack_lookup(uintptr_t addr, StackDescriptor& out)
     }
 
     return found;
+}
+
+size_t stack_registry_size()
+{
+    s_registry.lock.lock();
+    size_t n = s_registry.stacks.size();
+    s_registry.lock.unlock();
+
+    return n;
 }
 
 bool stack_describe(uintptr_t addr, char* buf, size_t len)

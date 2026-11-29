@@ -142,6 +142,9 @@ void stack_delete_fiber(void* ctx);
 // ---- registry queries (diagnostics only) -------------------------------
 bool stack_lookup(uintptr_t addr, StackDescriptor& out);
 bool stack_describe(uintptr_t addr, char* buf, size_t len);
+// Number of live descriptors; used by tests to prove that a torn down unit
+// releases its entry instead of leaving a stale range behind.
+size_t stack_registry_size();
 
 // ---- fiber switch trace (debug facility) -------------------------------
 // Enabled with EXLIB_STACK_TRACE=1.
