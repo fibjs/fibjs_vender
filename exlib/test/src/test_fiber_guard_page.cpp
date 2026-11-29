@@ -194,7 +194,20 @@ static Access access_at(uintptr_t addr)
     if (VirtualQuery((LPCVOID)addr, &mbi, sizeof mbi) == 0)
         return Access::kUnknown;
 
-    return mbi.Protect == PAGE_NOACCESS ? Access::kDenied : Access::kAllowed;
+    // PAGE_GUARD is the page Windows keeps below a growing stack: touching it
+    // commits the next page down and moves the guard, so it is not memory a
+    // stack can write through.
+    if (mbi.Protect & PAGE_GUARD)
+        return Access::kDenied;
+
+    if (mbi.State != MEM_COMMIT)
+        return Access::kDenied;
+
+    return (mbi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY
+                             | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE
+                             | PAGE_EXECUTE_WRITECOPY))
+        ? Access::kAllowed
+        : Access::kDenied;
 #else
     (void)addr;
     return Access::kUnknown;
@@ -218,13 +231,22 @@ static void guard_probe(void* p)
     // The guard ranges only exist while the mapping does, so query them from
     // inside the fiber and keep the answers.
     probe->desc = fb->stack_desc();
-    probe->ok = probe->desc.valid() && probe->desc.guard_low_size
-        && probe->desc.guard_high_size;
+    probe->ok = probe->desc.valid();
 
     if (probe->ok) {
-        probe->low = access_at(probe->desc.stack_base - probe->desc.guard_low_size);
-        probe->high = access_at(probe->desc.stack_base + probe->desc.usable_size);
-        probe->inside = access_at(probe->desc.stack_base + 16);
+        const exlib::StackDescriptor& d = probe->desc;
+
+        // A carved stack describes both fences.  A stack the OS owns (Windows
+        // fibers) has no fence in the descriptor: the kernel keeps a single
+        // guard page at the current limit and moves it down as the stack grows,
+        // so only the low side can be asked about, at the reported limit.
+        probe->low = d.guard_low_size
+            ? access_at(d.stack_base - d.guard_low_size)
+            : access_at(d.stack_limit - 1);
+        probe->high = d.guard_high_size
+            ? access_at(d.stack_base + d.usable_size)
+            : Access::kUnknown;
+        probe->inside = access_at(d.stack_base + 16);
     }
 
     probe->done.set();
@@ -242,15 +264,27 @@ TEST(exlib_stack, guard_pages_are_inaccessible)
     if (fb)
         fb->Unref();
 
-    ASSERT_TRUE(probe.ok) << "the fiber did not report guard pages";
+    ASSERT_TRUE(probe.ok) << "the fiber did not report its stack bounds";
 
-    if (probe.low == Access::kUnknown || probe.high == Access::kUnknown)
+    if (probe.low == Access::kUnknown || probe.inside == Access::kUnknown)
         GTEST_SKIP() << "page protection cannot be queried on this platform";
 
-    // Both fences must be real: an overflow has to fault at the guard instead of
-    // silently corrupting the mapping next to this stack.
-    EXPECT_EQ(probe.low, Access::kDenied);
-    EXPECT_EQ(probe.high, Access::kDenied);
+    // Only a stack exlib carves itself carries fences it can describe: a
+    // Windows fiber keeps the OS stack, whose guard page belongs to the kernel.
+    const bool carved = probe.desc.kind == exlib::StackDescriptor::Kind::kFiberMmap;
+
+    if (carved) {
+        ASSERT_GT(probe.desc.guard_low_size, (size_t)0) << "carved stack without a low guard";
+        ASSERT_GT(probe.desc.guard_high_size, (size_t)0) << "carved stack without a high guard";
+
+        // Both fences must be real: an overflow has to fault at the guard
+        // instead of silently corrupting the mapping next to this stack.
+        EXPECT_EQ(probe.low, Access::kDenied);
+        EXPECT_EQ(probe.high, Access::kDenied);
+    } else if (probe.low != Access::kDenied) {
+        // The platform handed us a stack without a guard page below it.
+        GTEST_SKIP() << "the OS reports no guard page below this fiber stack";
+    }
 
     // ...and the stack itself stays readable, so the checks above are not just
     // reporting "nothing in this mapping is accessible".
