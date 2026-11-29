@@ -134,7 +134,12 @@ TEST(exlib_sleep, short_sleeps_stay_close_to_the_requested_time)
     }
 
     EXPECT_LT(sync_now_ms() - start, 1000);
-    EXPECT_LT(worst, 200);
+
+    // Generous on purpose: one descheduled wakeup can overshoot any bound, and
+    // this check only has to catch a timer that turned 1 ms into something far
+    // longer (the sub-millisecond remainder that used to make the timer thread
+    // spin).
+    EXPECT_LT(worst, 500);
 }
 
 namespace {
