@@ -118,3 +118,141 @@ TEST(exlib_stack, guard_boundaries_are_exact)
 }
 
 #endif // !_WIN32
+
+// ---- a fence is only a fence if the page really is inaccessible ------------
+//
+// The forked overflow test above proves the low side faults.  This one asks the
+// OS for the protection of both guard ranges, so it also covers the high side
+// and the Windows fiber stacks (where the OS owns the guard page), and it fails
+// if a guard is "accounted for" in the descriptor but left writable.
+
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#include <mach/vm_region.h>
+#elif defined(_WIN32)
+#include <windows.h>
+#endif
+
+#include <stdint.h>
+#include <stdio.h>
+
+namespace {
+
+enum class Access {
+    kUnknown, // no cheap way to ask on this platform
+    kDenied,  // mapped, but reading faults
+    kAllowed
+};
+
+// Protection of the mapping that contains `addr`.
+static Access access_at(uintptr_t addr)
+{
+#if defined(__linux__)
+    FILE* f = fopen("/proc/self/maps", "r");
+
+    if (!f)
+        return Access::kUnknown;
+
+    char line[512];
+    unsigned long long lo = 0, hi = 0;
+    char perms[8];
+    Access result = Access::kUnknown;
+
+    while (fgets(line, sizeof line, f)) {
+        if (sscanf(line, "%llx-%llx %7s", &lo, &hi, perms) != 3)
+            continue;
+        if (addr >= lo && addr < hi) {
+            result = perms[0] == 'r' ? Access::kAllowed : Access::kDenied;
+            break;
+        }
+    }
+
+    fclose(f);
+    return result;
+#elif defined(__APPLE__)
+    vm_address_t region = (vm_address_t)addr;
+    vm_size_t size = 0;
+    vm_region_basic_info_data_64_t info;
+    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t object = MACH_PORT_NULL;
+
+    if (vm_region_64(mach_task_self(), &region, &size, VM_REGION_BASIC_INFO_64,
+            (vm_region_info_t)&info, &count, &object)
+        != KERN_SUCCESS)
+        return Access::kUnknown;
+
+    if (object != MACH_PORT_NULL)
+        mach_port_deallocate(mach_task_self(), object);
+
+    if (addr < region || addr >= region + size)
+        return Access::kUnknown;
+
+    return (info.protection & VM_PROT_READ) ? Access::kAllowed : Access::kDenied;
+#elif defined(_WIN32)
+    MEMORY_BASIC_INFORMATION mbi;
+
+    if (VirtualQuery((LPCVOID)addr, &mbi, sizeof mbi) == 0)
+        return Access::kUnknown;
+
+    return mbi.Protect == PAGE_NOACCESS ? Access::kDenied : Access::kAllowed;
+#else
+    (void)addr;
+    return Access::kUnknown;
+#endif
+}
+
+struct GuardProbe {
+    exlib::Event done;
+    exlib::StackDescriptor desc;
+    Access low = Access::kUnknown;
+    Access high = Access::kUnknown;
+    Access inside = Access::kUnknown;
+    bool ok = false;
+};
+
+static void guard_probe(void* p)
+{
+    GuardProbe* probe = (GuardProbe*)p;
+    exlib::Thread_base* fb = exlib::Thread_base::current();
+
+    // The guard ranges only exist while the mapping does, so query them from
+    // inside the fiber and keep the answers.
+    probe->desc = fb->stack_desc();
+    probe->ok = probe->desc.valid() && probe->desc.guard_low_size
+        && probe->desc.guard_high_size;
+
+    if (probe->ok) {
+        probe->low = access_at(probe->desc.stack_base - probe->desc.guard_low_size);
+        probe->high = access_at(probe->desc.stack_base + probe->desc.usable_size);
+        probe->inside = access_at(probe->desc.stack_base + 16);
+    }
+
+    probe->done.set();
+}
+
+} // namespace
+
+TEST(exlib_stack, guard_pages_are_inaccessible)
+{
+    GuardProbe probe;
+    exlib::Thread_base* fb = NULL;
+
+    exlib::Service::CreateFiber(guard_probe, &probe, 128 * 1024, "guard", &fb);
+    probe.done.wait();
+    if (fb)
+        fb->Unref();
+
+    ASSERT_TRUE(probe.ok) << "the fiber did not report guard pages";
+
+    if (probe.low == Access::kUnknown || probe.high == Access::kUnknown)
+        GTEST_SKIP() << "page protection cannot be queried on this platform";
+
+    // Both fences must be real: an overflow has to fault at the guard instead of
+    // silently corrupting the mapping next to this stack.
+    EXPECT_EQ(probe.low, Access::kDenied);
+    EXPECT_EQ(probe.high, Access::kDenied);
+
+    // ...and the stack itself stays readable, so the checks above are not just
+    // reporting "nothing in this mapping is accessible".
+    EXPECT_EQ(probe.inside, Access::kAllowed);
+}

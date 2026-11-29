@@ -94,8 +94,7 @@ TEST(exlib_stack, descriptor_is_reachable_from_context)
     }
 }
 
-TEST(exlib_stack, ids_are_unique_and_registry_resolves)
-{
+TEST(exlib_stack, ids_are_unique_and_registry_resolves){
     const int kFibers = 8;
     DescProbe probes[kFibers];
     exlib::Thread_base* fibers[kFibers];
@@ -124,4 +123,30 @@ TEST(exlib_stack, ids_are_unique_and_registry_resolves)
         EXPECT_TRUE(exlib::stack_describe(probes[i].desc.stack_base + 16, buf, sizeof buf));
         EXPECT_NE(std::string(buf).find("base="), std::string::npos);
     }
+}
+
+// A service thread's native stack is registered under its context pointer when
+// the thread starts.  Tearing the service down has to release that entry: a
+// stale range is not just a leak, it answers stack_lookup() for whatever
+// mapping reuses the address later (on 32-bit hosts the freed thread stack is
+// exactly where the next fiber stacks land), so a live fiber would be described
+// as a dead thread.
+TEST(exlib_stack, destroying_a_service_releases_its_registry_entry)
+{
+    const size_t before = exlib::stack_registry_size();
+
+    exlib::Service* svc = exlib::Service::createDedicated();
+    DescProbe probe;
+
+    exlib::Service::CreateFiber(svc, desc_probe, &probe, 128 * 1024, "leak-probe");
+    probe.done.wait();
+    ASSERT_TRUE(probe.ok);
+
+    svc->shutdown();
+    svc->join();
+    svc->Unref();
+
+    // join() returned, so the probe fiber was destroyed as well: the registry is
+    // back to where it started.
+    EXPECT_LE(exlib::stack_registry_size(), before);
 }
