@@ -30,8 +30,11 @@ struct ReaderProbe {
     exlib::RWLocker* rw;
     exlib::atomic* active;
     exlib::atomic* max_active;
+    exlib::atomic* arrived;
+    exlib::atomic* missed;
     exlib::atomic* done;
     int rounds;
+    int expect;
 };
 
 static ReaderProbe s_reader_probes[kReaders];
@@ -59,6 +62,18 @@ static void reader_fiber(void* p)
         int now = (int)probe->active->inc();
         observe_max(probe->max_active, now);
 
+        if (i == 0) {
+            // Wait until every reader is inside the read section before anyone
+            // leaves it.  Letting the scheduler decide (a yield is not a
+            // guarantee that another reader runs while this one holds) made the
+            // overlap depend on the machine; the barrier counter only grows, so
+            // an arrival cannot be missed between waking up and the next check.
+            probe->arrived->inc();
+
+            if (!sync_wait_until([&] { return (int)probe->arrived->value() >= probe->expect; }, 5000))
+                probe->missed->inc();
+        }
+
         // Suspend while holding the read lock: another reader must be able to
         // enter (a plain mutex would serialize here and max_active stays 1).
         exlib::Fiber::sleep(0);
@@ -77,14 +92,19 @@ TEST(exlib_rwlocker, readers_run_concurrently)
     exlib::RWLocker rw;
     exlib::atomic active;
     exlib::atomic max_active;
+    exlib::atomic arrived;
+    exlib::atomic missed;
     exlib::atomic done;
 
     for (int i = 0; i < kReaders; i++) {
         s_reader_probes[i].rw = &rw;
         s_reader_probes[i].active = &active;
         s_reader_probes[i].max_active = &max_active;
+        s_reader_probes[i].arrived = &arrived;
+        s_reader_probes[i].missed = &missed;
         s_reader_probes[i].done = &done;
         s_reader_probes[i].rounds = kReaderRounds;
+        s_reader_probes[i].expect = kReaders;
 
         exlib::Service::CreateFiber(reader_fiber, &s_reader_probes[i],
             128 * 1024, "rwlock-reader");
@@ -92,8 +112,10 @@ TEST(exlib_rwlocker, readers_run_concurrently)
 
     ASSERT_TRUE(sync_wait_until([&] { return done.value() == kReaders; }, 30000));
 
+    EXPECT_EQ(missed.value(), 0)
+        << "a reader could not enter while the others held the read lock";
     EXPECT_EQ(active.value(), 0);
-    EXPECT_GE((int)max_active.value(), 2);
+    EXPECT_EQ((int)max_active.value(), kReaders);
 }
 
 namespace {

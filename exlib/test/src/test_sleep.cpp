@@ -26,6 +26,8 @@ namespace {
 struct YieldProbe {
     exlib::Event* go;
     exlib::atomic* ready;
+    exlib::atomic* armed;
+    exlib::atomic* missed;
     exlib::atomic* done;
     char* trace;
     int* trace_len;
@@ -43,6 +45,24 @@ static void yield_fiber(void* p)
 
     probe->ready->inc();
     probe->go->wait(); // gate: both fibers are queued before either runs
+
+    // Both fibers must be runnable before either one yields: an Event releases
+    // its waiters one at a time, so without the barrier the first one can yield
+    // with nothing else to run and come straight back, which says nothing about
+    // sleep(0).  The wait yields instead of sleeping, so the sibling stays on the
+    // run queue - parking it on a timer would recreate the same problem.
+    probe->armed->inc();
+
+    int64_t deadline = sync_now_ms() + 5000;
+
+    while (probe->armed->value() != 2) {
+        if (sync_now_ms() >= deadline) {
+            probe->missed->inc();
+            return;
+        }
+
+        exlib::Fiber::sleep(0);
+    }
 
     trace_append(probe->trace, probe->trace_len, probe->tag);
 
@@ -67,6 +87,8 @@ TEST(exlib_sleep, zero_sleep_yields_to_the_next_fiber)
 
     exlib::Event go;
     exlib::atomic ready;
+    exlib::atomic armed;
+    exlib::atomic missed;
     exlib::atomic done;
     char trace[8] = { 0 };
     int trace_len = 0;
@@ -77,6 +99,8 @@ TEST(exlib_sleep, zero_sleep_yields_to_the_next_fiber)
     for (int i = 0; i < 2; i++) {
         probes[i].go = &go;
         probes[i].ready = &ready;
+        probes[i].armed = &armed;
+        probes[i].missed = &missed;
         probes[i].done = &done;
         probes[i].trace = trace;
         probes[i].trace_len = &trace_len;
@@ -90,10 +114,21 @@ TEST(exlib_sleep, zero_sleep_yields_to_the_next_fiber)
 
     go.set();
 
-    ASSERT_TRUE(sync_wait_until([&] { return done.value() == 2; }, 10000));
+    ASSERT_TRUE(sync_wait_until([&] { return done.value() + missed.value() == 2; }, 10000));
+
+    ASSERT_EQ(missed.value(), 0) << "a fiber yielded before the other one was runnable";
 
     trace[trace_len] = '\0';
-    EXPECT_STREQ(trace, "ABab");
+
+    // Which of the two gated fibers runs first is up to the release order, not
+    // part of the contract.  The yield order is: whoever ran first has to see
+    // the other one run before it comes back, so the trace is XYxy.
+    ASSERT_EQ(trace_len, 4) << trace;
+    EXPECT_TRUE(trace[0] == 'A' || trace[0] == 'B') << trace;
+    EXPECT_TRUE(trace[1] == 'A' || trace[1] == 'B') << trace;
+    EXPECT_NE(trace[0], trace[1]) << trace;
+    EXPECT_EQ(trace[2], (char)(trace[0] - 'A' + 'a')) << trace;
+    EXPECT_EQ(trace[3], (char)(trace[1] - 'A' + 'a')) << trace;
 
     svc->shutdown();
     svc->join();
