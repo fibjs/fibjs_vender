@@ -71,6 +71,10 @@ jobs:
           - os: ubuntu-latest
             arch: ppc64
             type: debug
+            # V8's debug build cannot even start here: a 64 KiB system page
+            # size trips its ActiveSystemPages limit, so jssdk_test is out and
+            # only the exlib suite can report on this target.
+            test: exlib
           - os: ubuntu-latest
             arch: riscv64
             type: release
@@ -208,6 +212,8 @@ jobs:
       - name: Test
         if: ${{ matrix.test != 'skip' }}
         shell: bash
+        env:
+          TEST_SCOPE: ${{ matrix.test }}
         run: . ./vender/.github/workflows/test.sh
 
       # The raw log of a failed job needs authentication; these annotations can
