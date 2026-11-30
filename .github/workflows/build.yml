@@ -62,13 +62,15 @@ jobs:
           - os: ubuntu-latest
             arch: mips64
             type: debug
+            # The debug binary is too large for the emulated target: it dies at
+            # startup before the first test runs.
+            test: skip
           - os: ubuntu-latest
             arch: ppc64
             type: release
           - os: ubuntu-latest
             arch: ppc64
             type: debug
-            test: skip
           - os: ubuntu-latest
             arch: riscv64
             type: release
