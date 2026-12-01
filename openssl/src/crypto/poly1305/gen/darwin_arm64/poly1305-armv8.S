@@ -1,4 +1,4 @@
-#include "arm_arch.h"
+#include "arch/arm_arch.h"
 
 .text
 
@@ -11,6 +11,8 @@
 .private_extern	_poly1305_blocks
 .globl	_poly1305_emit
 .private_extern	_poly1305_emit
+
+
 
 
 .align	5
@@ -40,13 +42,24 @@ _poly1305_init:
 
 	tst	w17,#ARMV7_NEON
 
-	adr	x12,Lpoly1305_blocks
-	adr	x7,Lpoly1305_blocks_neon
-	adr	x13,Lpoly1305_emit
-	adr	x8,Lpoly1305_emit_neon
+	adrp	x12,_poly1305_blocks@PAGE
+	add	x12,x12,Lpoly1305_blocks@PAGEOFF
+	adrp	x7,poly1305_blocks_neon@PAGE
+	add	x7,x7,Lpoly1305_blocks_neon@PAGEOFF
+	adrp	x13,_poly1305_emit@PAGE
+	add	x13,x13,Lpoly1305_emit@PAGEOFF
+	adrp	x8,poly1305_emit_neon@PAGE
+	add	x8,x8,Lpoly1305_emit_neon@PAGEOFF
 
 	csel	x12,x12,x7,eq
 	csel	x13,x13,x8,eq
+
+	tst	w17, #ARMV9_SVE2_POLY1305
+
+	adrp	x7,_poly1305_blocks_sve2@PAGE
+	add	x7,x7,_poly1305_blocks_sve2@PAGEOFF
+
+	csel	x12,x12,x7,eq
 
 #ifdef	__ILP32__
 	stp	w12,w13,[x2]
@@ -373,7 +386,8 @@ Linit_neon:
 	ldr	x30,[sp,#8]
 
 	add	x16,x1,#32
-	adr	x17,Lzeros
+	adrp	x17,Lzeros@PAGE
+	add	x17,x17,Lzeros@PAGEOFF
 	subs	x2,x2,#64
 	csel	x16,x17,x16,lo
 
@@ -385,7 +399,8 @@ Linit_neon:
 .align	4
 Leven_neon:
 	add	x16,x1,#32
-	adr	x17,Lzeros
+	adrp	x17,Lzeros@PAGE
+	add	x17,x17,Lzeros@PAGEOFF
 	subs	x2,x2,#64
 	csel	x16,x17,x16,lo
 
@@ -868,9 +883,11 @@ Lpoly1305_emit_neon:
 	ret
 
 
+.section	__TEXT,__const
+
 .align	5
 Lzeros:
 .long	0,0,0,0,0,0,0,0
-.byte	80,111,108,121,49,51,48,53,32,102,111,114,32,65,82,77,118,56,44,32,67,82,89,80,84,79,71,65,77,83,32,98,121,32,60,97,112,112,114,111,64,111,112,101,110,115,115,108,46,111,114,103,62,0
+.byte	80,111,108,121,49,51,48,53,32,102,111,114,32,65,82,77,118,56,44,32,67,82,89,80,84,79,71,65,77,83,32,98,121,32,60,104,116,116,112,115,58,47,47,103,105,116,104,117,98,46,99,111,109,47,100,111,116,45,97,115,109,62,0
 .align	2
 .align	2

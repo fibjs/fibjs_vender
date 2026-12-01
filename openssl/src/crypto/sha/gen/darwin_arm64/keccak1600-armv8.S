@@ -1,6 +1,6 @@
-#include "arm_arch.h"
+#include "arch/arm_arch.h"
 
-.text
+.section	__TEXT,__const
 
 .align	8	// strategic alignment and padding that allows to use
 		// address value as loop termination condition...
@@ -32,11 +32,14 @@ iotas:
 .quad	0x0000000080000001
 .quad	0x8000000080008008
 
+.text
+
 
 .align	5
 KeccakF1600_int:
 	AARCH64_SIGN_LINK_REGISTER
-	adr	x28,iotas
+	adrp	x28,iotas@PAGE
+	add	x28,x28,iotas@PAGEOFF
 	stp	x28,x30,[sp,#16]		// 32 bytes on top are mine
 	b	Loop
 .align	4
@@ -578,7 +581,8 @@ Lsqueeze_done:
 .align	5
 KeccakF1600_ce:
 	mov	x9,#24
-	adr	x10,iotas
+	adrp	x10,iotas@PAGE
+	add	x10,x10,iotas@PAGEOFF
 	b	Loop_ce
 .align	4
 Loop_ce:
@@ -1009,5 +1013,5 @@ Lsqueeze_done_ce:
 	AARCH64_VALIDATE_LINK_REGISTER
 	ret
 
-.byte	75,101,99,99,97,107,45,49,54,48,48,32,97,98,115,111,114,98,32,97,110,100,32,115,113,117,101,101,122,101,32,102,111,114,32,65,82,77,118,56,44,32,67,82,89,80,84,79,71,65,77,83,32,98,121,32,60,97,112,112,114,111,64,111,112,101,110,115,115,108,46,111,114,103,62,0
+.byte	75,101,99,99,97,107,45,49,54,48,48,32,97,98,115,111,114,98,32,97,110,100,32,115,113,117,101,101,122,101,32,102,111,114,32,65,82,77,118,56,44,32,67,82,89,80,84,79,71,65,77,83,32,98,121,32,60,104,116,116,112,115,58,47,47,103,105,116,104,117,98,46,99,111,109,47,100,111,116,45,97,115,109,62,0
 .align	2

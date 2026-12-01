@@ -28,7 +28,15 @@ endif()
 include_directories(
     "src/providers/common/include"
     "src/providers/implementations/include"
+    "src/providers/implementations/ciphers"
+    "src/providers/fips/include"
+    "src/providers/common/der"
     "src/crypto"
+    "src/crypto/bn"
+    "src/crypto/ec"
+    "src/crypto/ec/curve448"
+    "src/crypto/modes"
+    "src/crypto/rsa"
     "src"
 )
 
@@ -41,12 +49,9 @@ endif()
 
 add_definitions(
     -DOPENSSL_THREADS
-    -DOPENSSL_NO_STATIC_ENGINE
-    -DOPENSSL_NO_CAPIENG
     -DOPENSSL_NO_ASYNC
 
     -DOPENSSLDIR=""
-    -DENGINESDIR=""
     -DMODULESDIR=""
 )
 

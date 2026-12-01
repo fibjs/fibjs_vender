@@ -136392,8 +136392,7 @@ DB	$L$decrypt_seh_push_rbp-$L$decrypt_seh_begin
 DB	80
 DB	$L$decrypt_seh_push_rbx-$L$decrypt_seh_begin
 DB	48
-section	.data data align=8
-
+section	.rdata rdata align=16
 ALIGN	16
 POLY:	DQ	0x0000000000000001,0xC200000000000000
 

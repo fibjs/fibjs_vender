@@ -1,4 +1,5 @@
 set(src_list
+    ${PROJECT_SOURCE_DIR}/src/crypto/aes/aes_cbc_vaes_intrinsic.c
     ${PROJECT_SOURCE_DIR}/src/crypto/aes/aes_cfb.c
     ${PROJECT_SOURCE_DIR}/src/crypto/aes/aes_ecb.c
     ${PROJECT_SOURCE_DIR}/src/crypto/aes/aes_ige.c
@@ -8,7 +9,9 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/aes/gen/linux_ia32/aes-586.S
     ${PROJECT_SOURCE_DIR}/src/crypto/aes/gen/linux_ia32/aesni-x86.S
     ${PROJECT_SOURCE_DIR}/src/crypto/aes/gen/linux_ia32/vpaes-x86.S
+    ${PROJECT_SOURCE_DIR}/src/crypto/aligned_alloc.c
     ${PROJECT_SOURCE_DIR}/src/crypto/aria/aria.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/array_alloc.c
     ${PROJECT_SOURCE_DIR}/src/crypto/asn1/a_bitstr.c
     ${PROJECT_SOURCE_DIR}/src/crypto/asn1/a_d2i_fp.c
     ${PROJECT_SOURCE_DIR}/src/crypto/asn1/a_digest.c
@@ -24,6 +27,7 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/asn1/a_strex.c
     ${PROJECT_SOURCE_DIR}/src/crypto/asn1/a_strnid.c
     ${PROJECT_SOURCE_DIR}/src/crypto/asn1/a_time.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/asn1/a_time_posix.c
     ${PROJECT_SOURCE_DIR}/src/crypto/asn1/a_type.c
     ${PROJECT_SOURCE_DIR}/src/crypto/asn1/a_utctm.c
     ${PROJECT_SOURCE_DIR}/src/crypto/asn1/a_utf8.c
@@ -138,7 +142,7 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/bn/bn_print.c
     ${PROJECT_SOURCE_DIR}/src/crypto/bn/bn_rand.c
     ${PROJECT_SOURCE_DIR}/src/crypto/bn/bn_recp.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/bn/bn_rsa_fips186_4.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/bn/bn_rsa_fips186_5.c
     ${PROJECT_SOURCE_DIR}/src/crypto/bn/bn_shift.c
     ${PROJECT_SOURCE_DIR}/src/crypto/bn/bn_sqr.c
     ${PROJECT_SOURCE_DIR}/src/crypto/bn/bn_sqrt.c
@@ -189,6 +193,8 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/cms/cms_ess.c
     ${PROJECT_SOURCE_DIR}/src/crypto/cms/cms_io.c
     ${PROJECT_SOURCE_DIR}/src/crypto/cms/cms_kari.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/cms/cms_kem.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/cms/cms_kemri.c
     ${PROJECT_SOURCE_DIR}/src/crypto/cms/cms_lib.c
     ${PROJECT_SOURCE_DIR}/src/crypto/cms/cms_pwri.c
     ${PROJECT_SOURCE_DIR}/src/crypto/cms/cms_rsa.c
@@ -199,6 +205,7 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/comp/c_zstd.c
     ${PROJECT_SOURCE_DIR}/src/crypto/comp/comp_err.c
     ${PROJECT_SOURCE_DIR}/src/crypto/comp/comp_lib.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/comp_methods.c
     ${PROJECT_SOURCE_DIR}/src/crypto/conf/conf_api.c
     ${PROJECT_SOURCE_DIR}/src/crypto/conf/conf_def.c
     ${PROJECT_SOURCE_DIR}/src/crypto/conf/conf_err.c
@@ -230,6 +237,7 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/ct/ct_x509v3.c
     ${PROJECT_SOURCE_DIR}/src/crypto/ctype.c
     ${PROJECT_SOURCE_DIR}/src/crypto/cversion.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/defaults.c
     ${PROJECT_SOURCE_DIR}/src/crypto/der_writer.c
     ${PROJECT_SOURCE_DIR}/src/crypto/des/cbc_cksm.c
     ${PROJECT_SOURCE_DIR}/src/crypto/des/cbc_enc.c
@@ -263,7 +271,6 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/dh/dh_key.c
     ${PROJECT_SOURCE_DIR}/src/crypto/dh/dh_lib.c
     ${PROJECT_SOURCE_DIR}/src/crypto/dh/dh_meth.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/dh/dh_pmeth.c
     ${PROJECT_SOURCE_DIR}/src/crypto/dh/dh_prn.c
     ${PROJECT_SOURCE_DIR}/src/crypto/dh/dh_rfc5114.c
     ${PROJECT_SOURCE_DIR}/src/crypto/dsa/dsa_ameth.c
@@ -277,7 +284,6 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/dsa/dsa_lib.c
     ${PROJECT_SOURCE_DIR}/src/crypto/dsa/dsa_meth.c
     ${PROJECT_SOURCE_DIR}/src/crypto/dsa/dsa_ossl.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/dsa/dsa_pmeth.c
     ${PROJECT_SOURCE_DIR}/src/crypto/dsa/dsa_prn.c
     ${PROJECT_SOURCE_DIR}/src/crypto/dsa/dsa_sign.c
     ${PROJECT_SOURCE_DIR}/src/crypto/dsa/dsa_vrf.c
@@ -312,7 +318,6 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/ec/ec_lib.c
     ${PROJECT_SOURCE_DIR}/src/crypto/ec/ec_mult.c
     ${PROJECT_SOURCE_DIR}/src/crypto/ec/ec_oct.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/ec/ec_pmeth.c
     ${PROJECT_SOURCE_DIR}/src/crypto/ec/ec_print.c
     ${PROJECT_SOURCE_DIR}/src/crypto/ec/ecdh_kdf.c
     ${PROJECT_SOURCE_DIR}/src/crypto/ec/ecdh_ossl.c
@@ -337,28 +342,6 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/encode_decode/encoder_lib.c
     ${PROJECT_SOURCE_DIR}/src/crypto/encode_decode/encoder_meth.c
     ${PROJECT_SOURCE_DIR}/src/crypto/encode_decode/encoder_pkey.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/eng_all.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/eng_cnf.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/eng_ctrl.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/eng_dyn.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/eng_err.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/eng_fat.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/eng_init.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/eng_lib.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/eng_list.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/eng_openssl.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/eng_pkey.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/eng_rdrand.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/eng_table.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/tb_asnmth.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/tb_cipher.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/tb_dh.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/tb_digest.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/tb_dsa.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/tb_eckey.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/tb_pkmeth.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/tb_rand.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/engine/tb_rsa.c
     ${PROJECT_SOURCE_DIR}/src/crypto/err/err.c
     ${PROJECT_SOURCE_DIR}/src/crypto/err/err_all.c
     ${PROJECT_SOURCE_DIR}/src/crypto/err/err_all_legacy.c
@@ -373,10 +356,8 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/bio_b64.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/bio_enc.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/bio_md.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/evp/bio_ok.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/c_allc.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/c_alld.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/evp/cmeth_lib.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/ctrl_params_translate.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/dh_ctrl.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/dh_support.c
@@ -404,6 +385,8 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/e_xcbc_d.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/ec_ctrl.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/ec_support.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/evp/enc_b64_avx2.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/evp/enc_b64_scalar.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/encode.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/evp_cnf.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/evp_enc.c
@@ -413,6 +396,7 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/evp_lib.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/evp_pbe.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/evp_pkey.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/evp/evp_pkey_type.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/evp_rand.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/evp_utils.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/exchange.c
@@ -445,7 +429,9 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/pmeth_check.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/pmeth_gn.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/pmeth_lib.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/evp/s_lib.c
     ${PROJECT_SOURCE_DIR}/src/crypto/evp/signature.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/evp/skeymgmt_meth.c
     ${PROJECT_SOURCE_DIR}/src/crypto/ex_data.c
     ${PROJECT_SOURCE_DIR}/src/crypto/ffc/ffc_backend.c
     ${PROJECT_SOURCE_DIR}/src/crypto/ffc/ffc_dh.c
@@ -454,9 +440,10 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/ffc/ffc_params.c
     ${PROJECT_SOURCE_DIR}/src/crypto/ffc/ffc_params_generate.c
     ${PROJECT_SOURCE_DIR}/src/crypto/ffc/ffc_params_validate.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/gen/linux_ia32/params_idx.c
     ${PROJECT_SOURCE_DIR}/src/crypto/gen/linux_ia32/x86cpuid.S
     ${PROJECT_SOURCE_DIR}/src/crypto/getenv.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/hashtable/hashfunc.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/hashtable/hashtable.c
     ${PROJECT_SOURCE_DIR}/src/crypto/hmac/hmac.c
     ${PROJECT_SOURCE_DIR}/src/crypto/hpke/hpke.c
     ${PROJECT_SOURCE_DIR}/src/crypto/hpke/hpke_util.c
@@ -468,6 +455,7 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/idea/i_ecb.c
     ${PROJECT_SOURCE_DIR}/src/crypto/idea/i_ofb64.c
     ${PROJECT_SOURCE_DIR}/src/crypto/idea/i_skey.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/indicator_core.c
     ${PROJECT_SOURCE_DIR}/src/crypto/info.c
     ${PROJECT_SOURCE_DIR}/src/crypto/init.c
     ${PROJECT_SOURCE_DIR}/src/crypto/initthread.c
@@ -480,6 +468,15 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/md5/md5_sha1.c
     ${PROJECT_SOURCE_DIR}/src/crypto/mem.c
     ${PROJECT_SOURCE_DIR}/src/crypto/mem_sec.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/ml_dsa/ml_dsa_encoders.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/ml_dsa/ml_dsa_key.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/ml_dsa/ml_dsa_key_compress.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/ml_dsa/ml_dsa_matrix.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/ml_dsa/ml_dsa_ntt.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/ml_dsa/ml_dsa_params.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/ml_dsa/ml_dsa_sample.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/ml_dsa/ml_dsa_sign.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/ml_kem/ml_kem.c
     ${PROJECT_SOURCE_DIR}/src/crypto/modes/cbc128.c
     ${PROJECT_SOURCE_DIR}/src/crypto/modes/ccm128.c
     ${PROJECT_SOURCE_DIR}/src/crypto/modes/cfb128.c
@@ -497,7 +494,6 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/o_fopen.c
     ${PROJECT_SOURCE_DIR}/src/crypto/o_init.c
     ${PROJECT_SOURCE_DIR}/src/crypto/o_str.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/o_time.c
     ${PROJECT_SOURCE_DIR}/src/crypto/objects/o_names.c
     ${PROJECT_SOURCE_DIR}/src/crypto/objects/obj_dat.c
     ${PROJECT_SOURCE_DIR}/src/crypto/objects/obj_err.c
@@ -578,6 +574,7 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/rand/rand_pool.c
     ${PROJECT_SOURCE_DIR}/src/crypto/rand/rand_uniform.c
     ${PROJECT_SOURCE_DIR}/src/crypto/rand/randfile.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/rbtree/rbtree.c
     ${PROJECT_SOURCE_DIR}/src/crypto/rc2/rc2_cbc.c
     ${PROJECT_SOURCE_DIR}/src/crypto/rc2/rc2_ecb.c
     ${PROJECT_SOURCE_DIR}/src/crypto/rc2/rc2_skey.c
@@ -603,7 +600,6 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/rsa/rsa_oaep.c
     ${PROJECT_SOURCE_DIR}/src/crypto/rsa/rsa_ossl.c
     ${PROJECT_SOURCE_DIR}/src/crypto/rsa/rsa_pk1.c
-    ${PROJECT_SOURCE_DIR}/src/crypto/rsa/rsa_pmeth.c
     ${PROJECT_SOURCE_DIR}/src/crypto/rsa/rsa_prn.c
     ${PROJECT_SOURCE_DIR}/src/crypto/rsa/rsa_pss.c
     ${PROJECT_SOURCE_DIR}/src/crypto/rsa/rsa_saos.c
@@ -627,9 +623,20 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/sha/sha1dgst.c
     ${PROJECT_SOURCE_DIR}/src/crypto/sha/sha256.c
     ${PROJECT_SOURCE_DIR}/src/crypto/sha/sha3.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/sha/sha3_encode.c
     ${PROJECT_SOURCE_DIR}/src/crypto/sha/sha512.c
     ${PROJECT_SOURCE_DIR}/src/crypto/siphash/siphash.c
     ${PROJECT_SOURCE_DIR}/src/crypto/sleep.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/slh_dsa/slh_adrs.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/slh_dsa/slh_dsa.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/slh_dsa/slh_dsa_hash_ctx.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/slh_dsa/slh_dsa_key.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/slh_dsa/slh_fors.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/slh_dsa/slh_hash.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/slh_dsa/slh_hypertree.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/slh_dsa/slh_params.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/slh_dsa/slh_wots.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/slh_dsa/slh_xmss.c
     ${PROJECT_SOURCE_DIR}/src/crypto/sm2/sm2_crypt.c
     ${PROJECT_SOURCE_DIR}/src/crypto/sm2/sm2_err.c
     ${PROJECT_SOURCE_DIR}/src/crypto/sm2/sm2_key.c
@@ -640,6 +647,7 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/sparse_array.c
     ${PROJECT_SOURCE_DIR}/src/crypto/srp/srp_lib.c
     ${PROJECT_SOURCE_DIR}/src/crypto/srp/srp_vfy.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/ssl_err.c
     ${PROJECT_SOURCE_DIR}/src/crypto/stack/stack.c
     ${PROJECT_SOURCE_DIR}/src/crypto/store/store_err.c
     ${PROJECT_SOURCE_DIR}/src/crypto/store/store_init.c
@@ -654,6 +662,7 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/thread/arch/thread_posix.c
     ${PROJECT_SOURCE_DIR}/src/crypto/thread/arch/thread_win.c
     ${PROJECT_SOURCE_DIR}/src/crypto/thread/internal.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/threads_common.c
     ${PROJECT_SOURCE_DIR}/src/crypto/threads_lib.c
     ${PROJECT_SOURCE_DIR}/src/crypto/threads_none.c
     ${PROJECT_SOURCE_DIR}/src/crypto/threads_pthread.c
@@ -687,14 +696,22 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/pcy_map.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/pcy_node.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/pcy_tree.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/x509/t_acert.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/t_crl.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/t_req.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/t_x509.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_aaa.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_ac_tgt.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_addr.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_admis.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_akeya.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_akid.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_asid.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_attrdesc.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_attrmap.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_audit_id.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_authattid.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_battcons.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_bcons.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_bitst.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_conf.c
@@ -708,6 +725,7 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_ind_iss.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_info.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_int.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_iobo.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_ist.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_lib.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_ncons.c
@@ -720,15 +738,20 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_pmaps.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_prn.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_purp.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_rolespec.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_san.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_sda.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_single_use.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_skid.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_soa_id.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_sxnet.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_timespec.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_tlsf.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_usernotice.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_utf8.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3_utl.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/v3err.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/x509/x509_acert.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/x509_att.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/x509_cmp.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/x509_d2.c
@@ -746,6 +769,7 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/x509_v3.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/x509_vfy.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/x509_vpm.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/x509/x509aset.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/x509cset.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/x509name.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/x509rset.c
@@ -755,6 +779,7 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/x_attrib.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/x_crl.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/x_exten.c
+    ${PROJECT_SOURCE_DIR}/src/crypto/x509/x_ietfatt.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/x_name.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/x_pubkey.c
     ${PROJECT_SOURCE_DIR}/src/crypto/x509/x_req.c
@@ -763,22 +788,27 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/providers/baseprov.c
     ${PROJECT_SOURCE_DIR}/src/providers/common/bio_prov.c
     ${PROJECT_SOURCE_DIR}/src/providers/common/capabilities.c
+    ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_digests_gen.c
+    ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_dsa_gen.c
     ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_dsa_key.c
     ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_dsa_sig.c
+    ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_ec_gen.c
     ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_ec_key.c
     ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_ec_sig.c
+    ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_ecx_gen.c
     ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_ecx_key.c
+    ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_hkdf_gen.c
+    ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_ml_dsa_gen.c
+    ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_ml_dsa_key.c
+    ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_rsa_gen.c
     ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_rsa_key.c
     ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_rsa_sig.c
+    ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_slh_dsa_gen.c
+    ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_slh_dsa_key.c
+    ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_sm2_gen.c
     ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_sm2_key.c
     ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_sm2_sig.c
-    ${PROJECT_SOURCE_DIR}/src/providers/common/der/gen/linux_ia32/der_digests_gen.c
-    ${PROJECT_SOURCE_DIR}/src/providers/common/der/gen/linux_ia32/der_dsa_gen.c
-    ${PROJECT_SOURCE_DIR}/src/providers/common/der/gen/linux_ia32/der_ec_gen.c
-    ${PROJECT_SOURCE_DIR}/src/providers/common/der/gen/linux_ia32/der_ecx_gen.c
-    ${PROJECT_SOURCE_DIR}/src/providers/common/der/gen/linux_ia32/der_rsa_gen.c
-    ${PROJECT_SOURCE_DIR}/src/providers/common/der/gen/linux_ia32/der_sm2_gen.c
-    ${PROJECT_SOURCE_DIR}/src/providers/common/der/gen/linux_ia32/der_wrap_gen.c
+    ${PROJECT_SOURCE_DIR}/src/providers/common/der/der_wrap_gen.c
     ${PROJECT_SOURCE_DIR}/src/providers/common/digest_to_nid.c
     ${PROJECT_SOURCE_DIR}/src/providers/common/provider_ctx.c
     ${PROJECT_SOURCE_DIR}/src/providers/common/provider_err.c
@@ -791,16 +821,27 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/asymciphers/sm2_enc.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_cbc_hmac_sha.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_cbc_hmac_sha1_etm_hw.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_cbc_hmac_sha1_hw.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_cbc_hmac_sha256_etm_hw.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_cbc_hmac_sha256_hw.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_cbc_hmac_sha512_etm_hw.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_cbc_hmac_sha_etm.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_ccm.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_ccm_hw.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_gcm.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_gcm_hw.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_gcm_hw_ppc.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_gcm_siv.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_gcm_siv_hw.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_gcm_siv_polyval.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_hw.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_hw_aesni.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_hw_armv8.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_hw_rv32i.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_hw_rv64i.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_hw_s390x.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_hw_t4.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_ocb.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_ocb_hw.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/ciphers/cipher_aes_siv.c
@@ -866,9 +907,11 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/digests/blake2_prov.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/digests/blake2b_prov.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/digests/blake2s_prov.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/digests/cshake_prov.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/digests/digestcommon.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/digests/md5_prov.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/digests/md5_sha1_prov.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/digests/ml_dsa_mu_prov.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/digests/null_prov.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/digests/ripemd_prov.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/digests/sha2_prov.c
@@ -885,6 +928,9 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/encode_decode/encode_key2ms.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/encode_decode/encode_key2text.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/encode_decode/endecoder_common.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/encode_decode/ml_common_codecs.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/encode_decode/ml_dsa_codecs.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/encode_decode/ml_kem_codecs.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/exchange/dh_exch.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/exchange/ecdh_exch.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/exchange/ecx_exch.c
@@ -892,14 +938,16 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/kdfs/argon2.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/kdfs/hkdf.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/kdfs/hmacdrbg_kdf.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/kdfs/ikev2kdf.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/kdfs/kbkdf.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/kdfs/krb5kdf.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/kdfs/pbkdf1.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/kdfs/pbkdf2.c
-    ${PROJECT_SOURCE_DIR}/src/providers/implementations/kdfs/pbkdf2_fips.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/kdfs/pkcs12kdf.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/kdfs/pvkkdf.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/kdfs/scrypt.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/kdfs/snmpkdf.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/kdfs/srtpkdf.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/kdfs/sshkdf.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/kdfs/sskdf.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/kdfs/tls1_prf.c
@@ -907,14 +955,22 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/kem/ec_kem.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/kem/ecx_kem.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/kem/kem_util.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/kem/ml_kem_kem.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/kem/mlx_kem.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/kem/rsa_kem.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/kem/template_kem.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/keymgmt/dh_kmgmt.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/keymgmt/dsa_kmgmt.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/keymgmt/ec_kmgmt.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/keymgmt/ecx_kmgmt.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/keymgmt/kdf_legacy_kmgmt.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/keymgmt/mac_legacy_kmgmt.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/keymgmt/ml_dsa_kmgmt.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/keymgmt/ml_kem_kmgmt.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/keymgmt/mlx_kmgmt.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/keymgmt/rsa_kmgmt.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/keymgmt/slh_dsa_kmgmt.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/keymgmt/template_kmgmt.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/macs/blake2b_mac.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/macs/blake2s_mac.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/macs/cmac_prov.c
@@ -923,12 +979,12 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/macs/kmac_prov.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/macs/poly1305_prov.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/macs/siphash_prov.c
-    ${PROJECT_SOURCE_DIR}/src/providers/implementations/rands/crngt.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/rands/drbg.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/rands/drbg_ctr.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/rands/drbg_hash.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/rands/drbg_hmac.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/rands/seed_src.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/rands/seed_src_jitter.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/rands/seeding/rand_cpu_x86.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/rands/seeding/rand_tsc.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/rands/seeding/rand_unix.c
@@ -938,8 +994,12 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/signature/ecdsa_sig.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/signature/eddsa_sig.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/signature/mac_legacy_sig.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/signature/ml_dsa_sig.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/signature/rsa_sig.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/signature/slh_dsa_sig.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/signature/sm2_sig.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/skeymgmt/aes_skmgmt.c
+    ${PROJECT_SOURCE_DIR}/src/providers/implementations/skeymgmt/generic.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/storemgmt/file_store.c
     ${PROJECT_SOURCE_DIR}/src/providers/implementations/storemgmt/file_store_any2obj.c
     ${PROJECT_SOURCE_DIR}/src/providers/legacyprov.c
@@ -949,7 +1009,14 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/ssl/d1_lib.c
     ${PROJECT_SOURCE_DIR}/src/ssl/d1_msg.c
     ${PROJECT_SOURCE_DIR}/src/ssl/d1_srtp.c
-    ${PROJECT_SOURCE_DIR}/src/ssl/event_queue.c
+    ${PROJECT_SOURCE_DIR}/src/ssl/d1_transcript.c
+    ${PROJECT_SOURCE_DIR}/src/ssl/dgram_demux.c
+    ${PROJECT_SOURCE_DIR}/src/ssl/dtls_conn_lookup.c
+    ${PROJECT_SOURCE_DIR}/src/ssl/dtls_record_rx.c
+    ${PROJECT_SOURCE_DIR}/src/ssl/ech/ech_helper.c
+    ${PROJECT_SOURCE_DIR}/src/ssl/ech/ech_internal.c
+    ${PROJECT_SOURCE_DIR}/src/ssl/ech/ech_ssl_apis.c
+    ${PROJECT_SOURCE_DIR}/src/ssl/ech/ech_store.c
     ${PROJECT_SOURCE_DIR}/src/ssl/methods.c
     ${PROJECT_SOURCE_DIR}/src/ssl/pqueue.c
     ${PROJECT_SOURCE_DIR}/src/ssl/priority_queue.c
@@ -967,23 +1034,26 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_impl.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_lcidm.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_method.c
+    ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_obj.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_port.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_rcidm.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_reactor.c
+    ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_reactor_wait_ctx.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_record_rx.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_record_shared.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_record_tx.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_record_util.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_rstream.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_rx_depack.c
-    ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_sf_list.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_srt_gen.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_srtm.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_sstream.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_statm.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_stream_map.c
+    ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_strm_reas.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_thread_assist.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_tls.c
+    ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_tls_api.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_trace.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_tserver.c
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/quic_txp.c
@@ -994,7 +1064,6 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/ssl/quic/uint_set.c
     ${PROJECT_SOURCE_DIR}/src/ssl/record/methods/dtls_meth.c
     ${PROJECT_SOURCE_DIR}/src/ssl/record/methods/ssl3_cbc.c
-    ${PROJECT_SOURCE_DIR}/src/ssl/record/methods/ssl3_meth.c
     ${PROJECT_SOURCE_DIR}/src/ssl/record/methods/tls13_meth.c
     ${PROJECT_SOURCE_DIR}/src/ssl/record/methods/tls1_meth.c
     ${PROJECT_SOURCE_DIR}/src/ssl/record/methods/tls_common.c
@@ -1003,7 +1072,9 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/ssl/record/methods/tlsany_meth.c
     ${PROJECT_SOURCE_DIR}/src/ssl/record/rec_layer_d1.c
     ${PROJECT_SOURCE_DIR}/src/ssl/record/rec_layer_s3.c
+    ${PROJECT_SOURCE_DIR}/src/ssl/rio/poll_builder.c
     ${PROJECT_SOURCE_DIR}/src/ssl/rio/poll_immediate.c
+    ${PROJECT_SOURCE_DIR}/src/ssl/rio/rio_notifier.c
     ${PROJECT_SOURCE_DIR}/src/ssl/s3_enc.c
     ${PROJECT_SOURCE_DIR}/src/ssl/s3_lib.c
     ${PROJECT_SOURCE_DIR}/src/ssl/s3_msg.c
@@ -1012,7 +1083,6 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/ssl/ssl_cert_comp.c
     ${PROJECT_SOURCE_DIR}/src/ssl/ssl_ciph.c
     ${PROJECT_SOURCE_DIR}/src/ssl/ssl_conf.c
-    ${PROJECT_SOURCE_DIR}/src/ssl/ssl_err.c
     ${PROJECT_SOURCE_DIR}/src/ssl/ssl_err_legacy.c
     ${PROJECT_SOURCE_DIR}/src/ssl/ssl_init.c
     ${PROJECT_SOURCE_DIR}/src/ssl/ssl_lib.c
@@ -1040,4 +1110,4 @@ set(src_list
     ${PROJECT_SOURCE_DIR}/src/ssl/tls_srp.c
 )
 
-add_definitions(-DAES_ASM -DCMLL_ASM -DDES_ASM -DECP_NISTZ256_ASM -DGHASH_ASM -DMD5_ASM -DOPENSSL_BN_ASM_GF2m -DOPENSSL_BN_ASM_MONT -DOPENSSL_BN_ASM_PART_WORDS -DOPENSSL_CPUID_OBJ -DOPENSSL_IA32_SSE2 -DPADLOCK_ASM -DPOLY1305_ASM -DRC4_ASM -DRMD160_ASM -DSHA1_ASM -DSHA256_ASM -DSHA512_ASM -DSTATIC_LEGACY -DVPAES_ASM)
+add_definitions(-DAES_ASM -DCMLL_ASM -DDES_ASM -DECP_NISTZ256_ASM -DGHASH_ASM -DMD5_ASM -DOPENSSL_BN_ASM_GF2m -DOPENSSL_BN_ASM_MONT -DOPENSSL_BN_ASM_PART_WORDS -DOPENSSL_CPUID_OBJ -DOPENSSL_IA32_SSE2 -DPOLY1305_ASM -DRC4_ASM -DRMD160_ASM -DSHA1_ASM -DSHA256_ASM -DSHA512_ASM -DSTATIC_LEGACY -DVPAES_ASM)
