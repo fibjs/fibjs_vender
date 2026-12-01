@@ -1,4 +1,4 @@
-#include "arm_arch.h"
+#include "arch/arm_arch.h"
 
 #if defined(__thumb2__) || defined(__clang__)
 .syntax	unified
@@ -1474,4 +1474,5 @@ ChaCha20_neon:
 	ldmia	sp!,{r4,r5,r6,r7,r8,r9,r10,r11,pc}
 .size	ChaCha20_neon,.-ChaCha20_neon
 
+.hidden	OPENSSL_armcap_P
 #endif

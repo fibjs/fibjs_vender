@@ -1,4 +1,14 @@
 
+
+
+
+
+
+
+
+
+
+
 %ifidn __OUTPUT_FORMAT__,obj
 section	code	use32 class=code align=64
 %elifidn __OUTPUT_FORMAT__,win32
@@ -1401,55 +1411,27 @@ L$010PIC_point:
 	xor	edx,edx
 	jmp	ebp
 L$012ej7:
-	
-
-
-
 
 	mov	dh,BYTE [6+esi]
 	shl	edx,8
 L$013ej6:
-	
-
-
-
 
 	mov	dh,BYTE [5+esi]
 L$014ej5:
-	
-
-
-
 
 	mov	dl,BYTE [4+esi]
 L$015ej4:
-	
-
-
-
 
 	mov	ecx,DWORD [esi]
 	jmp	NEAR L$016ejend
 L$017ej3:
-	
-
-
-
 
 	mov	ch,BYTE [2+esi]
 	shl	ecx,8
 L$018ej2:
-	
-
-
-
 
 	mov	ch,BYTE [1+esi]
 L$019ej1:
-	
-
-
-
 
 	mov	cl,BYTE [esi]
 L$016ejend:
@@ -1618,55 +1600,27 @@ L$034PIC_point:
 	xor	edx,edx
 	jmp	ebp
 L$036ej7:
-	
-
-
-
 
 	mov	dh,BYTE [6+esi]
 	shl	edx,8
 L$037ej6:
-	
-
-
-
 
 	mov	dh,BYTE [5+esi]
 L$038ej5:
-	
-
-
-
 
 	mov	dl,BYTE [4+esi]
 L$039ej4:
-	
-
-
-
 
 	mov	ecx,DWORD [esi]
 	jmp	NEAR L$040ejend
 L$041ej3:
-	
-
-
-
 
 	mov	ch,BYTE [2+esi]
 	shl	ecx,8
 L$042ej2:
-	
-
-
-
 
 	mov	ch,BYTE [1+esi]
 L$043ej1:
-	
-
-
-
 
 	mov	cl,BYTE [esi]
 L$040ejend:

@@ -657,11 +657,13 @@ AES_set_encrypt_key:
     sd      x18,16(sp)
     sd      x19,8(sp)
     sd      x20,0(sp)
-    bnez    x10,1f    # if (!userKey || !key) return -1;
-    bnez    x12,1f
+    beqz    x10,1f    # if (!userKey || !key) return -1;
+    beqz    x12,1f
+    j       2f
+1:
     li      a0,-1
     ret
-1:
+2:
     la      x9,AES_rcon
     la      x20,AES_Te0
     li      x28,128
@@ -994,8 +996,7 @@ AES_set_decrypt_key:
     addi    sp,sp,-16
     sd      x12,0(sp) # We need to hold onto this!
     sd      ra,8(sp)
-    la      t0,AES_set_encrypt_key
-    jalr    ra,t0
+    call     AES_set_encrypt_key
     ld      x12,0(sp)
     ld      ra,8(sp)
     addi    sp,sp,16

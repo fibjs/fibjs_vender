@@ -1,4 +1,4 @@
-#include "loongarch_arch.h"
+#include "arch/loongarch_arch.h"
 
 .text
 
@@ -17,389 +17,389 @@
 
 .align 6
 ChaCha20_ctr32:
-	# $r4 = arg #1 (out pointer)
-	# $r5 = arg #2 (inp pointer)
-	# $r6 = arg #3 (len)
-	# $r7 = arg #4 (key array)
-	# $r8 = arg #5 (counter array)
+	# $a0 = arg #1 (out pointer)
+	# $a1 = arg #2 (inp pointer)
+	# $a2 = arg #3 (len)
+	# $a3 = arg #4 (key array)
+	# $a4 = arg #5 (counter array)
 
-	beqz		$r6,.Lno_data
-	ori			$r15,$r0,64
-	la.pcrel	$r12,OPENSSL_loongarch_hwcap_P
-	ld.w		$r12,$r12,0
+	beqz		$a2,.Lno_data
+	ori			$t3,$zero,64
+	la.global	$t0,OPENSSL_loongarch_hwcap_P
+	ld.w		$t0,$t0,0
 
-	bleu		$r6,$r15,.LChaCha20_1x  # goto 1x when len <= 64
+	bleu		$a2,$t3,.LChaCha20_1x  # goto 1x when len <= 64
 
-	andi		$r12,$r12,LOONGARCH_HWCAP_LASX | LOONGARCH_HWCAP_LSX
-	beqz		$r12,.LChaCha20_1x
+	andi		$t0,$t0,LOONGARCH_HWCAP_LASX | LOONGARCH_HWCAP_LSX
+	beqz		$t0,.LChaCha20_1x
 
-	addi.d		$r3,$r3,-64
-	fst.d		$f24,$r3,0
-	fst.d		$f25,$r3,8
-	fst.d		$f26,$r3,16
-	fst.d		$f27,$r3,24
-	fst.d		$f28,$r3,32
-	fst.d		$f29,$r3,40
-	fst.d		$f30,$r3,48
-	fst.d		$f31,$r3,56
+	addi.d		$sp,$sp,-64
+	fst.d		$f24,$sp,0
+	fst.d		$f25,$sp,8
+	fst.d		$f26,$sp,16
+	fst.d		$f27,$sp,24
+	fst.d		$f28,$sp,32
+	fst.d		$f29,$sp,40
+	fst.d		$f30,$sp,48
+	fst.d		$f31,$sp,56
 
-	andi		$r13,$r12,LOONGARCH_HWCAP_LASX
-	bnez		$r13,.LChaCha20_8x
+	andi		$t1,$t0,LOONGARCH_HWCAP_LASX
+	bnez		$t1,.LChaCha20_8x
 
 	b		.LChaCha20_4x
 
 .align 6
 .LChaCha20_1x:
-	addi.d		$r3,$r3,-256
-	st.d		$r23,$r3,0
-	st.d		$r24,$r3,8
-	st.d		$r25,$r3,16
-	st.d		$r26,$r3,24
-	st.d		$r27,$r3,32
-	st.d		$r28,$r3,40
-	st.d		$r29,$r3,48
-	st.d		$r30,$r3,56
-	st.d		$r31,$r3,64
+	addi.d		$sp,$sp,-256
+	st.d		$s0,$sp,0
+	st.d		$s1,$sp,8
+	st.d		$s2,$sp,16
+	st.d		$s3,$sp,24
+	st.d		$s4,$sp,32
+	st.d		$s5,$sp,40
+	st.d		$s6,$sp,48
+	st.d		$s7,$sp,56
+	st.d		$s8,$sp,64
 
-	# Save the initial block counter in $r31
-	ld.w		$r31,$r8,0
+	# Save the initial block counter in $s8
+	ld.w		$s8,$a4,0
 	b			.Loop_outer_1x
 
 .align 5
 .Loop_outer_1x:
 	# Load constants
-	la.local	$r20,.Lsigma
-	ld.w		$r12,$r20,0		  # 'expa'
-	ld.w		$r13,$r20,4		  # 'nd 3'
-	ld.w		$r14,$r20,8		  # '2-by'
-	ld.w		$r15,$r20,12	  # 'te k'
+	la.local	$t8,.Lsigma
+	ld.w		$t0,$t8,0		  # 'expa'
+	ld.w		$t1,$t8,4		  # 'nd 3'
+	ld.w		$t2,$t8,8		  # '2-by'
+	ld.w		$t3,$t8,12	  # 'te k'
 
 	# Load key
-	ld.w		$r16,$r7,4*0
-	ld.w		$r17,$r7,4*1
-	ld.w		$r18,$r7,4*2
-	ld.w		$r19,$r7,4*3
-	ld.w		$r23,$r7,4*4
-	ld.w		$r24,$r7,4*5
-	ld.w		$r25,$r7,4*6
-	ld.w		$r26,$r7,4*7
+	ld.w		$t4,$a3,4*0
+	ld.w		$t5,$a3,4*1
+	ld.w		$t6,$a3,4*2
+	ld.w		$t7,$a3,4*3
+	ld.w		$s0,$a3,4*4
+	ld.w		$s1,$a3,4*5
+	ld.w		$s2,$a3,4*6
+	ld.w		$s3,$a3,4*7
 
 	# Load block counter
-	move		$r27,$r31
+	move		$s4,$s8
 
 	# Load nonce
-	ld.w		$r28,$r8,4*1
-	ld.w		$r29,$r8,4*2
-	ld.w		$r30,$r8,4*3
+	ld.w		$s5,$a4,4*1
+	ld.w		$s6,$a4,4*2
+	ld.w		$s7,$a4,4*3
 
 	# Update states in @x[*] for 20 rounds
-	ori			$r20,$r0,10
+	ori			$t8,$zero,10
 	b			.Loop_1x
 
 .align 5
 .Loop_1x:
-	add.w		$r12,$r12,$r16
-	xor			$r27,$r27,$r12
-	rotri.w		$r27,$r27,16      # rotate left 16 bits
-	add.w		$r13,$r13,$r17
-	xor			$r28,$r28,$r13
-	rotri.w		$r28,$r28,16
+	add.w		$t0,$t0,$t4
+	xor			$s4,$s4,$t0
+	rotri.w		$s4,$s4,16      # rotate left 16 bits
+	add.w		$t1,$t1,$t5
+	xor			$s5,$s5,$t1
+	rotri.w		$s5,$s5,16
 
-	add.w		$r23,$r23,$r27
-	xor			$r16,$r16,$r23
-	rotri.w		$r16,$r16,20      # rotate left 12 bits
-	add.w		$r24,$r24,$r28
-	xor			$r17,$r17,$r24
-	rotri.w		$r17,$r17,20
+	add.w		$s0,$s0,$s4
+	xor			$t4,$t4,$s0
+	rotri.w		$t4,$t4,20      # rotate left 12 bits
+	add.w		$s1,$s1,$s5
+	xor			$t5,$t5,$s1
+	rotri.w		$t5,$t5,20
 
-	add.w		$r12,$r12,$r16
-	xor			$r27,$r27,$r12
-	rotri.w		$r27,$r27,24      # rotate left 8 bits
-	add.w		$r13,$r13,$r17
-	xor			$r28,$r28,$r13
-	rotri.w		$r28,$r28,24
+	add.w		$t0,$t0,$t4
+	xor			$s4,$s4,$t0
+	rotri.w		$s4,$s4,24      # rotate left 8 bits
+	add.w		$t1,$t1,$t5
+	xor			$s5,$s5,$t1
+	rotri.w		$s5,$s5,24
 
-	add.w		$r23,$r23,$r27
-	xor			$r16,$r16,$r23
-	rotri.w		$r16,$r16,25      # rotate left 7 bits
-	add.w		$r24,$r24,$r28
-	xor			$r17,$r17,$r24
-	rotri.w		$r17,$r17,25
+	add.w		$s0,$s0,$s4
+	xor			$t4,$t4,$s0
+	rotri.w		$t4,$t4,25      # rotate left 7 bits
+	add.w		$s1,$s1,$s5
+	xor			$t5,$t5,$s1
+	rotri.w		$t5,$t5,25
 
-	add.w		$r14,$r14,$r18
-	xor			$r29,$r29,$r14
-	rotri.w		$r29,$r29,16
-	add.w		$r15,$r15,$r19
-	xor			$r30,$r30,$r15
-	rotri.w		$r30,$r30,16
+	add.w		$t2,$t2,$t6
+	xor			$s6,$s6,$t2
+	rotri.w		$s6,$s6,16
+	add.w		$t3,$t3,$t7
+	xor			$s7,$s7,$t3
+	rotri.w		$s7,$s7,16
 
-	add.w		$r25,$r25,$r29
-	xor			$r18,$r18,$r25
-	rotri.w		$r18,$r18,20
-	add.w		$r26,$r26,$r30
-	xor			$r19,$r19,$r26
-	rotri.w		$r19,$r19,20
+	add.w		$s2,$s2,$s6
+	xor			$t6,$t6,$s2
+	rotri.w		$t6,$t6,20
+	add.w		$s3,$s3,$s7
+	xor			$t7,$t7,$s3
+	rotri.w		$t7,$t7,20
 
-	add.w		$r14,$r14,$r18
-	xor			$r29,$r29,$r14
-	rotri.w		$r29,$r29,24
-	add.w		$r15,$r15,$r19
-	xor			$r30,$r30,$r15
-	rotri.w		$r30,$r30,24
+	add.w		$t2,$t2,$t6
+	xor			$s6,$s6,$t2
+	rotri.w		$s6,$s6,24
+	add.w		$t3,$t3,$t7
+	xor			$s7,$s7,$t3
+	rotri.w		$s7,$s7,24
 
-	add.w		$r25,$r25,$r29
-	xor			$r18,$r18,$r25
-	rotri.w		$r18,$r18,25
-	add.w		$r26,$r26,$r30
-	xor			$r19,$r19,$r26
-	rotri.w		$r19,$r19,25
+	add.w		$s2,$s2,$s6
+	xor			$t6,$t6,$s2
+	rotri.w		$t6,$t6,25
+	add.w		$s3,$s3,$s7
+	xor			$t7,$t7,$s3
+	rotri.w		$t7,$t7,25
 
-	add.w		$r12,$r12,$r17
-	xor			$r30,$r30,$r12
-	rotri.w		$r30,$r30,16      # rotate left 16 bits
-	add.w		$r13,$r13,$r18
-	xor			$r27,$r27,$r13
-	rotri.w		$r27,$r27,16
+	add.w		$t0,$t0,$t5
+	xor			$s7,$s7,$t0
+	rotri.w		$s7,$s7,16      # rotate left 16 bits
+	add.w		$t1,$t1,$t6
+	xor			$s4,$s4,$t1
+	rotri.w		$s4,$s4,16
 
-	add.w		$r25,$r25,$r30
-	xor			$r17,$r17,$r25
-	rotri.w		$r17,$r17,20      # rotate left 12 bits
-	add.w		$r26,$r26,$r27
-	xor			$r18,$r18,$r26
-	rotri.w		$r18,$r18,20
+	add.w		$s2,$s2,$s7
+	xor			$t5,$t5,$s2
+	rotri.w		$t5,$t5,20      # rotate left 12 bits
+	add.w		$s3,$s3,$s4
+	xor			$t6,$t6,$s3
+	rotri.w		$t6,$t6,20
 
-	add.w		$r12,$r12,$r17
-	xor			$r30,$r30,$r12
-	rotri.w		$r30,$r30,24      # rotate left 8 bits
-	add.w		$r13,$r13,$r18
-	xor			$r27,$r27,$r13
-	rotri.w		$r27,$r27,24
+	add.w		$t0,$t0,$t5
+	xor			$s7,$s7,$t0
+	rotri.w		$s7,$s7,24      # rotate left 8 bits
+	add.w		$t1,$t1,$t6
+	xor			$s4,$s4,$t1
+	rotri.w		$s4,$s4,24
 
-	add.w		$r25,$r25,$r30
-	xor			$r17,$r17,$r25
-	rotri.w		$r17,$r17,25      # rotate left 7 bits
-	add.w		$r26,$r26,$r27
-	xor			$r18,$r18,$r26
-	rotri.w		$r18,$r18,25
+	add.w		$s2,$s2,$s7
+	xor			$t5,$t5,$s2
+	rotri.w		$t5,$t5,25      # rotate left 7 bits
+	add.w		$s3,$s3,$s4
+	xor			$t6,$t6,$s3
+	rotri.w		$t6,$t6,25
 
-	add.w		$r14,$r14,$r19
-	xor			$r28,$r28,$r14
-	rotri.w		$r28,$r28,16
-	add.w		$r15,$r15,$r16
-	xor			$r29,$r29,$r15
-	rotri.w		$r29,$r29,16
+	add.w		$t2,$t2,$t7
+	xor			$s5,$s5,$t2
+	rotri.w		$s5,$s5,16
+	add.w		$t3,$t3,$t4
+	xor			$s6,$s6,$t3
+	rotri.w		$s6,$s6,16
 
-	add.w		$r23,$r23,$r28
-	xor			$r19,$r19,$r23
-	rotri.w		$r19,$r19,20
-	add.w		$r24,$r24,$r29
-	xor			$r16,$r16,$r24
-	rotri.w		$r16,$r16,20
+	add.w		$s0,$s0,$s5
+	xor			$t7,$t7,$s0
+	rotri.w		$t7,$t7,20
+	add.w		$s1,$s1,$s6
+	xor			$t4,$t4,$s1
+	rotri.w		$t4,$t4,20
 
-	add.w		$r14,$r14,$r19
-	xor			$r28,$r28,$r14
-	rotri.w		$r28,$r28,24
-	add.w		$r15,$r15,$r16
-	xor			$r29,$r29,$r15
-	rotri.w		$r29,$r29,24
+	add.w		$t2,$t2,$t7
+	xor			$s5,$s5,$t2
+	rotri.w		$s5,$s5,24
+	add.w		$t3,$t3,$t4
+	xor			$s6,$s6,$t3
+	rotri.w		$s6,$s6,24
 
-	add.w		$r23,$r23,$r28
-	xor			$r19,$r19,$r23
-	rotri.w		$r19,$r19,25
-	add.w		$r24,$r24,$r29
-	xor			$r16,$r16,$r24
-	rotri.w		$r16,$r16,25
+	add.w		$s0,$s0,$s5
+	xor			$t7,$t7,$s0
+	rotri.w		$t7,$t7,25
+	add.w		$s1,$s1,$s6
+	xor			$t4,$t4,$s1
+	rotri.w		$t4,$t4,25
 
-	addi.w		$r20,$r20,-1
-	bnez		$r20,.Loop_1x
+	addi.w		$t8,$t8,-1
+	bnez		$t8,.Loop_1x
 
 	# Get the final states by adding the initial states
-	la.local	$r20,.Lsigma
-	ld.w		$r11,$r20,4*0
-	ld.w		$r10,$r20,4*1
-	ld.w		$r9,$r20,4*2
-	add.w		$r12,$r12,$r11
-	add.w		$r13,$r13,$r10
-	add.w		$r14,$r14,$r9
-	ld.w		$r11,$r20,4*3
-	add.w		$r15,$r15,$r11
+	la.local	$t8,.Lsigma
+	ld.w		$a7,$t8,4*0
+	ld.w		$a6,$t8,4*1
+	ld.w		$a5,$t8,4*2
+	add.w		$t0,$t0,$a7
+	add.w		$t1,$t1,$a6
+	add.w		$t2,$t2,$a5
+	ld.w		$a7,$t8,4*3
+	add.w		$t3,$t3,$a7
 
-	ld.w		$r20,$r7,4*0
-	ld.w		$r11,$r7,4*1
-	ld.w		$r10,$r7,4*2
-	ld.w		$r9,$r7,4*3
-	add.w		$r16,$r16,$r20
-	add.w		$r17,$r17,$r11
-	add.w		$r18,$r18,$r10
-	add.w		$r19,$r19,$r9
+	ld.w		$t8,$a3,4*0
+	ld.w		$a7,$a3,4*1
+	ld.w		$a6,$a3,4*2
+	ld.w		$a5,$a3,4*3
+	add.w		$t4,$t4,$t8
+	add.w		$t5,$t5,$a7
+	add.w		$t6,$t6,$a6
+	add.w		$t7,$t7,$a5
 
-	ld.w		$r20,$r7,4*4
-	ld.w		$r11,$r7,4*5
-	ld.w		$r10,$r7,4*6
-	ld.w		$r9,$r7,4*7
-	add.w		$r23,$r23,$r20
-	add.w		$r24,$r24,$r11
-	add.w		$r25,$r25,$r10
-	add.w		$r26,$r26,$r9
+	ld.w		$t8,$a3,4*4
+	ld.w		$a7,$a3,4*5
+	ld.w		$a6,$a3,4*6
+	ld.w		$a5,$a3,4*7
+	add.w		$s0,$s0,$t8
+	add.w		$s1,$s1,$a7
+	add.w		$s2,$s2,$a6
+	add.w		$s3,$s3,$a5
 
-	add.w		$r27,$r27,$r31
+	add.w		$s4,$s4,$s8
 
-	ld.w		$r20,$r8,4*1
-	ld.w		$r11,$r8,4*2
-	ld.w		$r10,$r8,4*3
-	add.w		$r28,$r28,$r20
-	add.w		$r29,$r29,$r11
-	add.w		$r30,$r30,$r10
+	ld.w		$t8,$a4,4*1
+	ld.w		$a7,$a4,4*2
+	ld.w		$a6,$a4,4*3
+	add.w		$s5,$s5,$t8
+	add.w		$s6,$s6,$a7
+	add.w		$s7,$s7,$a6
 
-	ori			$r20,$r0,64
-	bltu		$r6,$r20,.Ltail_1x
+	ori			$t8,$zero,64
+	bltu		$a2,$t8,.Ltail_1x
 
 	# Get the encrypted message by xor states with plaintext
-	ld.w		$r20,$r5,4*0
-	ld.w		$r11,$r5,4*1
-	ld.w		$r10,$r5,4*2
-	ld.w		$r9,$r5,4*3
-	xor			$r20,$r20,$r12
-	xor			$r11,$r11,$r13
-	xor			$r10,$r10,$r14
-	xor			$r9,$r9,$r15
-	st.w		$r20,$r4,4*0
-	st.w		$r11,$r4,4*1
-	st.w		$r10,$r4,4*2
-	st.w		$r9,$r4,4*3
+	ld.w		$t8,$a1,4*0
+	ld.w		$a7,$a1,4*1
+	ld.w		$a6,$a1,4*2
+	ld.w		$a5,$a1,4*3
+	xor			$t8,$t8,$t0
+	xor			$a7,$a7,$t1
+	xor			$a6,$a6,$t2
+	xor			$a5,$a5,$t3
+	st.w		$t8,$a0,4*0
+	st.w		$a7,$a0,4*1
+	st.w		$a6,$a0,4*2
+	st.w		$a5,$a0,4*3
 
-	ld.w		$r20,$r5,4*4
-	ld.w		$r11,$r5,4*5
-	ld.w		$r10,$r5,4*6
-	ld.w		$r9,$r5,4*7
-	xor			$r20,$r20,$r16
-	xor			$r11,$r11,$r17
-	xor			$r10,$r10,$r18
-	xor			$r9,$r9,$r19
-	st.w		$r20,$r4,4*4
-	st.w		$r11,$r4,4*5
-	st.w		$r10,$r4,4*6
-	st.w		$r9,$r4,4*7
+	ld.w		$t8,$a1,4*4
+	ld.w		$a7,$a1,4*5
+	ld.w		$a6,$a1,4*6
+	ld.w		$a5,$a1,4*7
+	xor			$t8,$t8,$t4
+	xor			$a7,$a7,$t5
+	xor			$a6,$a6,$t6
+	xor			$a5,$a5,$t7
+	st.w		$t8,$a0,4*4
+	st.w		$a7,$a0,4*5
+	st.w		$a6,$a0,4*6
+	st.w		$a5,$a0,4*7
 
-	ld.w		$r20,$r5,4*8
-	ld.w		$r11,$r5,4*9
-	ld.w		$r10,$r5,4*10
-	ld.w		$r9,$r5,4*11
-	xor			$r20,$r20,$r23
-	xor			$r11,$r11,$r24
-	xor			$r10,$r10,$r25
-	xor			$r9,$r9,$r26
-	st.w		$r20,$r4,4*8
-	st.w		$r11,$r4,4*9
-	st.w		$r10,$r4,4*10
-	st.w		$r9,$r4,4*11
+	ld.w		$t8,$a1,4*8
+	ld.w		$a7,$a1,4*9
+	ld.w		$a6,$a1,4*10
+	ld.w		$a5,$a1,4*11
+	xor			$t8,$t8,$s0
+	xor			$a7,$a7,$s1
+	xor			$a6,$a6,$s2
+	xor			$a5,$a5,$s3
+	st.w		$t8,$a0,4*8
+	st.w		$a7,$a0,4*9
+	st.w		$a6,$a0,4*10
+	st.w		$a5,$a0,4*11
 
-	ld.w		$r20,$r5,4*12
-	ld.w		$r11,$r5,4*13
-	ld.w		$r10,$r5,4*14
-	ld.w		$r9,$r5,4*15
-	xor			$r20,$r20,$r27
-	xor			$r11,$r11,$r28
-	xor			$r10,$r10,$r29
-	xor			$r9,$r9,$r30
-	st.w		$r20,$r4,4*12
-	st.w		$r11,$r4,4*13
-	st.w		$r10,$r4,4*14
-	st.w		$r9,$r4,4*15
+	ld.w		$t8,$a1,4*12
+	ld.w		$a7,$a1,4*13
+	ld.w		$a6,$a1,4*14
+	ld.w		$a5,$a1,4*15
+	xor			$t8,$t8,$s4
+	xor			$a7,$a7,$s5
+	xor			$a6,$a6,$s6
+	xor			$a5,$a5,$s7
+	st.w		$t8,$a0,4*12
+	st.w		$a7,$a0,4*13
+	st.w		$a6,$a0,4*14
+	st.w		$a5,$a0,4*15
 
-	addi.d		$r6,$r6,-64
-	beqz		$r6,.Ldone_1x
-	addi.d		$r5,$r5,64
-	addi.d		$r4,$r4,64
-	addi.w		$r31,$r31,1
+	addi.d		$a2,$a2,-64
+	beqz		$a2,.Ldone_1x
+	addi.d		$a1,$a1,64
+	addi.d		$a0,$a0,64
+	addi.w		$s8,$s8,1
 	b			.Loop_outer_1x
 
 .align 4
 .Ltail_1x:
 	# Handle the tail for 1x (1 <= tail_len <= 63)
-	addi.d		$r11,$r3,72
-	st.w		$r12,$r11,4*0
-	st.w		$r13,$r11,4*1
-	st.w		$r14,$r11,4*2
-	st.w		$r15,$r11,4*3
-	st.w		$r16,$r11,4*4
-	st.w		$r17,$r11,4*5
-	st.w		$r18,$r11,4*6
-	st.w		$r19,$r11,4*7
-	st.w		$r23,$r11,4*8
-	st.w		$r24,$r11,4*9
-	st.w		$r25,$r11,4*10
-	st.w		$r26,$r11,4*11
-	st.w		$r27,$r11,4*12
-	st.w		$r28,$r11,4*13
-	st.w		$r29,$r11,4*14
-	st.w		$r30,$r11,4*15
+	addi.d		$a7,$sp,72
+	st.w		$t0,$a7,4*0
+	st.w		$t1,$a7,4*1
+	st.w		$t2,$a7,4*2
+	st.w		$t3,$a7,4*3
+	st.w		$t4,$a7,4*4
+	st.w		$t5,$a7,4*5
+	st.w		$t6,$a7,4*6
+	st.w		$t7,$a7,4*7
+	st.w		$s0,$a7,4*8
+	st.w		$s1,$a7,4*9
+	st.w		$s2,$a7,4*10
+	st.w		$s3,$a7,4*11
+	st.w		$s4,$a7,4*12
+	st.w		$s5,$a7,4*13
+	st.w		$s6,$a7,4*14
+	st.w		$s7,$a7,4*15
 
-	move		$r20,$r0
+	move		$t8,$zero
 
 .Loop_tail_1x:
 	# Xor input with states byte by byte
-	ldx.bu		$r10,$r5,$r20
-	ldx.bu		$r9,$r11,$r20
-	xor			$r10,$r10,$r9
-	stx.b		$r10,$r4,$r20
-	addi.w		$r20,$r20,1
-	addi.d		$r6,$r6,-1
-	bnez		$r6,.Loop_tail_1x
+	ldx.bu		$a6,$a1,$t8
+	ldx.bu		$a5,$a7,$t8
+	xor			$a6,$a6,$a5
+	stx.b		$a6,$a0,$t8
+	addi.w		$t8,$t8,1
+	addi.d		$a2,$a2,-1
+	bnez		$a2,.Loop_tail_1x
 	b			.Ldone_1x
 
 .Ldone_1x:
-	ld.d		$r23,$r3,0
-	ld.d		$r24,$r3,8
-	ld.d		$r25,$r3,16
-	ld.d		$r26,$r3,24
-	ld.d		$r27,$r3,32
-	ld.d		$r28,$r3,40
-	ld.d		$r29,$r3,48
-	ld.d		$r30,$r3,56
-	ld.d		$r31,$r3,64
-	addi.d		$r3,$r3,256
+	ld.d		$s0,$sp,0
+	ld.d		$s1,$sp,8
+	ld.d		$s2,$sp,16
+	ld.d		$s3,$sp,24
+	ld.d		$s4,$sp,32
+	ld.d		$s5,$sp,40
+	ld.d		$s6,$sp,48
+	ld.d		$s7,$sp,56
+	ld.d		$s8,$sp,64
+	addi.d		$sp,$sp,256
 
 	b			.Lend
 
 .align 6
 .LChaCha20_4x:
-	addi.d		$r3,$r3,-128
+	addi.d		$sp,$sp,-128
 
-	# Save the initial block counter in $r16
-	ld.w		$r16,$r8,0
+	# Save the initial block counter in $t4
+	ld.w		$t4,$a4,0
 	b			.Loop_outer_4x
 
 .align 5
 .Loop_outer_4x:
 	# Load constant
-	la.local		$r20,.Lsigma
-	vldrepl.w		$vr0,$r20,4*0		# 'expa'
-	vldrepl.w		$vr1,$r20,4*1		# 'nd 3'
-	vldrepl.w		$vr2,$r20,4*2		# '2-by'
-	vldrepl.w		$vr3,$r20,4*3		# 'te k'
+	la.local		$t8,.Lsigma
+	vldrepl.w		$vr0,$t8,4*0		# 'expa'
+	vldrepl.w		$vr1,$t8,4*1		# 'nd 3'
+	vldrepl.w		$vr2,$t8,4*2		# '2-by'
+	vldrepl.w		$vr3,$t8,4*3		# 'te k'
 
 	# Load key
-	vldrepl.w		$vr4,$r7,4*0
-	vldrepl.w		$vr5,$r7,4*1
-	vldrepl.w		$vr6,$r7,4*2
-	vldrepl.w		$vr7,$r7,4*3
-	vldrepl.w		$vr8,$r7,4*4
-	vldrepl.w		$vr9,$r7,4*5
-	vldrepl.w		$vr10,$r7,4*6
-	vldrepl.w		$vr11,$r7,4*7
+	vldrepl.w		$vr4,$a3,4*0
+	vldrepl.w		$vr5,$a3,4*1
+	vldrepl.w		$vr6,$a3,4*2
+	vldrepl.w		$vr7,$a3,4*3
+	vldrepl.w		$vr8,$a3,4*4
+	vldrepl.w		$vr9,$a3,4*5
+	vldrepl.w		$vr10,$a3,4*6
+	vldrepl.w		$vr11,$a3,4*7
 
 	# Load block counter
-	vreplgr2vr.w	$vr12,$r16
+	vreplgr2vr.w	$vr12,$t4
 
 	# Load nonce
-	vldrepl.w		$vr13,$r8,4*1
-	vldrepl.w		$vr14,$r8,4*2
-	vldrepl.w		$vr15,$r8,4*3
+	vldrepl.w		$vr13,$a4,4*1
+	vldrepl.w		$vr14,$a4,4*2
+	vldrepl.w		$vr15,$a4,4*3
 
 	# Get the correct block counter for each block
-	la.local		$r20,.Linc4x
-	vld				$vr16,$r20,0
+	la.local		$t8,.Linc4x
+	vld				$vr16,$t8,0
 	vadd.w			$vr12,$vr12,$vr16
 
 	# Copy the initial states from @x[*] to @y[*]
@@ -421,7 +421,7 @@ ChaCha20_ctr32:
 	vori.b			$vr31,$vr15,0
 
 	# Update states in @x[*] for 20 rounds
-	ori				$r20,$r0,10
+	ori				$t8,$zero,10
 	b				.Loop_4x
 
 .align 5
@@ -538,8 +538,8 @@ ChaCha20_ctr32:
 	vxor.v		$vr4,$vr4,$vr9
 	vrotri.w	$vr4,$vr4,25
 
-	addi.w		$r20,$r20,-1
-	bnez		$r20,.Loop_4x
+	addi.w		$t8,$t8,-1
+	bnez		$t8,.Loop_4x
 
 	# Get the final states by adding the initial states
 	vadd.w		$vr0,$vr0,$vr16
@@ -593,255 +593,255 @@ ChaCha20_ctr32:
 	vilvh.d		$vr13,$vr30,$vr28
 	vilvl.d		$vr14,$vr31,$vr29
 	vilvh.d		$vr15,$vr31,$vr29
-	ori			$r20,$r0,64*4
-	bltu		$r6,$r20,.Ltail_4x
+	ori			$t8,$zero,64*4
+	bltu		$a2,$t8,.Ltail_4x
 
 	# Get the encrypted message by xor states with plaintext
-	vld			$vr16,$r5,16*0
-	vld			$vr17,$r5,16*1
-	vld			$vr18,$r5,16*2
-	vld			$vr19,$r5,16*3
+	vld			$vr16,$a1,16*0
+	vld			$vr17,$a1,16*1
+	vld			$vr18,$a1,16*2
+	vld			$vr19,$a1,16*3
 	vxor.v		$vr16,$vr16,$vr0
 	vxor.v		$vr17,$vr17,$vr4
 	vxor.v		$vr18,$vr18,$vr8
 	vxor.v		$vr19,$vr19,$vr12
-	vst			$vr16,$r4,16*0
-	vst			$vr17,$r4,16*1
-	vst			$vr18,$r4,16*2
-	vst			$vr19,$r4,16*3
+	vst			$vr16,$a0,16*0
+	vst			$vr17,$a0,16*1
+	vst			$vr18,$a0,16*2
+	vst			$vr19,$a0,16*3
 
-	vld			$vr16,$r5,16*4
-	vld			$vr17,$r5,16*5
-	vld			$vr18,$r5,16*6
-	vld			$vr19,$r5,16*7
+	vld			$vr16,$a1,16*4
+	vld			$vr17,$a1,16*5
+	vld			$vr18,$a1,16*6
+	vld			$vr19,$a1,16*7
 	vxor.v		$vr16,$vr16,$vr1
 	vxor.v		$vr17,$vr17,$vr5
 	vxor.v		$vr18,$vr18,$vr9
 	vxor.v		$vr19,$vr19,$vr13
-	vst			$vr16,$r4,16*4
-	vst			$vr17,$r4,16*5
-	vst			$vr18,$r4,16*6
-	vst			$vr19,$r4,16*7
+	vst			$vr16,$a0,16*4
+	vst			$vr17,$a0,16*5
+	vst			$vr18,$a0,16*6
+	vst			$vr19,$a0,16*7
 
-	vld			$vr16,$r5,16*8
-	vld			$vr17,$r5,16*9
-	vld			$vr18,$r5,16*10
-	vld			$vr19,$r5,16*11
+	vld			$vr16,$a1,16*8
+	vld			$vr17,$a1,16*9
+	vld			$vr18,$a1,16*10
+	vld			$vr19,$a1,16*11
 	vxor.v		$vr16,$vr16,$vr2
 	vxor.v		$vr17,$vr17,$vr6
 	vxor.v		$vr18,$vr18,$vr10
 	vxor.v		$vr19,$vr19,$vr14
-	vst			$vr16,$r4,16*8
-	vst			$vr17,$r4,16*9
-	vst			$vr18,$r4,16*10
-	vst			$vr19,$r4,16*11
+	vst			$vr16,$a0,16*8
+	vst			$vr17,$a0,16*9
+	vst			$vr18,$a0,16*10
+	vst			$vr19,$a0,16*11
 
-	vld			$vr16,$r5,16*12
-	vld			$vr17,$r5,16*13
-	vld			$vr18,$r5,16*14
-	vld			$vr19,$r5,16*15
+	vld			$vr16,$a1,16*12
+	vld			$vr17,$a1,16*13
+	vld			$vr18,$a1,16*14
+	vld			$vr19,$a1,16*15
 	vxor.v		$vr16,$vr16,$vr3
 	vxor.v		$vr17,$vr17,$vr7
 	vxor.v		$vr18,$vr18,$vr11
 	vxor.v		$vr19,$vr19,$vr15
-	vst			$vr16,$r4,16*12
-	vst			$vr17,$r4,16*13
-	vst			$vr18,$r4,16*14
-	vst			$vr19,$r4,16*15
+	vst			$vr16,$a0,16*12
+	vst			$vr17,$a0,16*13
+	vst			$vr18,$a0,16*14
+	vst			$vr19,$a0,16*15
 
-	addi.d		$r6,$r6,-64*4
-	beqz		$r6,.Ldone_4x
-	addi.d		$r5,$r5,64*4
-	addi.d		$r4,$r4,64*4
-	addi.w		$r16,$r16,4
+	addi.d		$a2,$a2,-64*4
+	beqz		$a2,.Ldone_4x
+	addi.d		$a1,$a1,64*4
+	addi.d		$a0,$a0,64*4
+	addi.w		$t4,$t4,4
 	b			.Loop_outer_4x
 
 .Ltail_4x:
 	# Handle the tail for 4x (1 <= tail_len <= 255)
-	ori			$r20,$r0,192
-	bgeu		$r6,$r20,.L192_or_more4x
-	ori			$r20,$r0,128
-	bgeu		$r6,$r20,.L128_or_more4x
-	ori			$r20,$r0,64
-	bgeu		$r6,$r20,.L64_or_more4x
+	ori			$t8,$zero,192
+	bgeu		$a2,$t8,.L192_or_more4x
+	ori			$t8,$zero,128
+	bgeu		$a2,$t8,.L128_or_more4x
+	ori			$t8,$zero,64
+	bgeu		$a2,$t8,.L64_or_more4x
 
-	vst			$vr0,$r3,16*0
-	vst			$vr4,$r3,16*1
-	vst			$vr8,$r3,16*2
-	vst			$vr12,$r3,16*3
-	move		$r20,$r0
+	vst			$vr0,$sp,16*0
+	vst			$vr4,$sp,16*1
+	vst			$vr8,$sp,16*2
+	vst			$vr12,$sp,16*3
+	move		$t8,$zero
 	b			.Loop_tail_4x
 
 .align 5
 .L64_or_more4x:
-	vld			$vr16,$r5,16*0
-	vld			$vr17,$r5,16*1
-	vld			$vr18,$r5,16*2
-	vld			$vr19,$r5,16*3
+	vld			$vr16,$a1,16*0
+	vld			$vr17,$a1,16*1
+	vld			$vr18,$a1,16*2
+	vld			$vr19,$a1,16*3
 	vxor.v		$vr16,$vr16,$vr0
 	vxor.v		$vr17,$vr17,$vr4
 	vxor.v		$vr18,$vr18,$vr8
 	vxor.v		$vr19,$vr19,$vr12
-	vst			$vr16,$r4,16*0
-	vst			$vr17,$r4,16*1
-	vst			$vr18,$r4,16*2
-	vst			$vr19,$r4,16*3
+	vst			$vr16,$a0,16*0
+	vst			$vr17,$a0,16*1
+	vst			$vr18,$a0,16*2
+	vst			$vr19,$a0,16*3
 
-	addi.d		$r6,$r6,-64
-	beqz		$r6,.Ldone_4x
-	addi.d		$r5,$r5,64
-	addi.d		$r4,$r4,64
-	vst			$vr1,$r3,16*0
-	vst			$vr5,$r3,16*1
-	vst			$vr9,$r3,16*2
-	vst			$vr13,$r3,16*3
-	move		$r20,$r0
+	addi.d		$a2,$a2,-64
+	beqz		$a2,.Ldone_4x
+	addi.d		$a1,$a1,64
+	addi.d		$a0,$a0,64
+	vst			$vr1,$sp,16*0
+	vst			$vr5,$sp,16*1
+	vst			$vr9,$sp,16*2
+	vst			$vr13,$sp,16*3
+	move		$t8,$zero
 	b			.Loop_tail_4x
 
 .align 5
 .L128_or_more4x:
-	vld			$vr16,$r5,16*0
-	vld			$vr17,$r5,16*1
-	vld			$vr18,$r5,16*2
-	vld			$vr19,$r5,16*3
+	vld			$vr16,$a1,16*0
+	vld			$vr17,$a1,16*1
+	vld			$vr18,$a1,16*2
+	vld			$vr19,$a1,16*3
 	vxor.v		$vr16,$vr16,$vr0
 	vxor.v		$vr17,$vr17,$vr4
 	vxor.v		$vr18,$vr18,$vr8
 	vxor.v		$vr19,$vr19,$vr12
-	vst			$vr16,$r4,16*0
-	vst			$vr17,$r4,16*1
-	vst			$vr18,$r4,16*2
-	vst			$vr19,$r4,16*3
+	vst			$vr16,$a0,16*0
+	vst			$vr17,$a0,16*1
+	vst			$vr18,$a0,16*2
+	vst			$vr19,$a0,16*3
 
-	vld			$vr16,$r5,16*4
-	vld			$vr17,$r5,16*5
-	vld			$vr18,$r5,16*6
-	vld			$vr19,$r5,16*7
+	vld			$vr16,$a1,16*4
+	vld			$vr17,$a1,16*5
+	vld			$vr18,$a1,16*6
+	vld			$vr19,$a1,16*7
 	vxor.v		$vr16,$vr16,$vr1
 	vxor.v		$vr17,$vr17,$vr5
 	vxor.v		$vr18,$vr18,$vr9
 	vxor.v		$vr19,$vr19,$vr13
-	vst			$vr16,$r4,16*4
-	vst			$vr17,$r4,16*5
-	vst			$vr18,$r4,16*6
-	vst			$vr19,$r4,16*7
+	vst			$vr16,$a0,16*4
+	vst			$vr17,$a0,16*5
+	vst			$vr18,$a0,16*6
+	vst			$vr19,$a0,16*7
 
-	addi.d		$r6,$r6,-128
-	beqz		$r6,.Ldone_4x
-	addi.d		$r5,$r5,128
-	addi.d		$r4,$r4,128
-	vst			$vr2,$r3,16*0
-	vst			$vr6,$r3,16*1
-	vst			$vr10,$r3,16*2
-	vst			$vr14,$r3,16*3
-	move		$r20,$r0
+	addi.d		$a2,$a2,-128
+	beqz		$a2,.Ldone_4x
+	addi.d		$a1,$a1,128
+	addi.d		$a0,$a0,128
+	vst			$vr2,$sp,16*0
+	vst			$vr6,$sp,16*1
+	vst			$vr10,$sp,16*2
+	vst			$vr14,$sp,16*3
+	move		$t8,$zero
 	b			.Loop_tail_4x
 
 .align 5
 .L192_or_more4x:
-	vld			$vr16,$r5,16*0
-	vld			$vr17,$r5,16*1
-	vld			$vr18,$r5,16*2
-	vld			$vr19,$r5,16*3
+	vld			$vr16,$a1,16*0
+	vld			$vr17,$a1,16*1
+	vld			$vr18,$a1,16*2
+	vld			$vr19,$a1,16*3
 	vxor.v		$vr16,$vr16,$vr0
 	vxor.v		$vr17,$vr17,$vr4
 	vxor.v		$vr18,$vr18,$vr8
 	vxor.v		$vr19,$vr19,$vr12
-	vst			$vr16,$r4,16*0
-	vst			$vr17,$r4,16*1
-	vst			$vr18,$r4,16*2
-	vst			$vr19,$r4,16*3
+	vst			$vr16,$a0,16*0
+	vst			$vr17,$a0,16*1
+	vst			$vr18,$a0,16*2
+	vst			$vr19,$a0,16*3
 
-	vld			$vr16,$r5,16*4
-	vld			$vr17,$r5,16*5
-	vld			$vr18,$r5,16*6
-	vld			$vr19,$r5,16*7
+	vld			$vr16,$a1,16*4
+	vld			$vr17,$a1,16*5
+	vld			$vr18,$a1,16*6
+	vld			$vr19,$a1,16*7
 	vxor.v		$vr16,$vr16,$vr1
 	vxor.v		$vr17,$vr17,$vr5
 	vxor.v		$vr18,$vr18,$vr9
 	vxor.v		$vr19,$vr19,$vr13
-	vst			$vr16,$r4,16*4
-	vst			$vr17,$r4,16*5
-	vst			$vr18,$r4,16*6
-	vst			$vr19,$r4,16*7
+	vst			$vr16,$a0,16*4
+	vst			$vr17,$a0,16*5
+	vst			$vr18,$a0,16*6
+	vst			$vr19,$a0,16*7
 
-	vld			$vr16,$r5,16*8
-	vld			$vr17,$r5,16*9
-	vld			$vr18,$r5,16*10
-	vld			$vr19,$r5,16*11
+	vld			$vr16,$a1,16*8
+	vld			$vr17,$a1,16*9
+	vld			$vr18,$a1,16*10
+	vld			$vr19,$a1,16*11
 	vxor.v		$vr16,$vr16,$vr2
 	vxor.v		$vr17,$vr17,$vr6
 	vxor.v		$vr18,$vr18,$vr10
 	vxor.v		$vr19,$vr19,$vr14
-	vst			$vr16,$r4,16*8
-	vst			$vr17,$r4,16*9
-	vst			$vr18,$r4,16*10
-	vst			$vr19,$r4,16*11
+	vst			$vr16,$a0,16*8
+	vst			$vr17,$a0,16*9
+	vst			$vr18,$a0,16*10
+	vst			$vr19,$a0,16*11
 
-	addi.d		$r6,$r6,-192
-	beqz		$r6,.Ldone_4x
-	addi.d		$r5,$r5,192
-	addi.d		$r4,$r4,192
-	vst			$vr3,$r3,16*0
-	vst			$vr7,$r3,16*1
-	vst			$vr11,$r3,16*2
-	vst			$vr15,$r3,16*3
-	move		$r20,$r0
+	addi.d		$a2,$a2,-192
+	beqz		$a2,.Ldone_4x
+	addi.d		$a1,$a1,192
+	addi.d		$a0,$a0,192
+	vst			$vr3,$sp,16*0
+	vst			$vr7,$sp,16*1
+	vst			$vr11,$sp,16*2
+	vst			$vr15,$sp,16*3
+	move		$t8,$zero
 	b			.Loop_tail_4x
 
 .Loop_tail_4x:
 	# Xor input with states byte by byte
-	ldx.bu		$r17,$r5,$r20
-	ldx.bu		$r18,$r3,$r20
-	xor			$r17,$r17,$r18
-	stx.b		$r17,$r4,$r20
-	addi.w		$r20,$r20,1
-	addi.d		$r6,$r6,-1
-	bnez		$r6,.Loop_tail_4x
+	ldx.bu		$t5,$a1,$t8
+	ldx.bu		$t6,$sp,$t8
+	xor			$t5,$t5,$t6
+	stx.b		$t5,$a0,$t8
+	addi.w		$t8,$t8,1
+	addi.d		$a2,$a2,-1
+	bnez		$a2,.Loop_tail_4x
 	b			.Ldone_4x
 
 .Ldone_4x:
-	addi.d		$r3,$r3,128
+	addi.d		$sp,$sp,128
 	b			.Lrestore_saved_fpr
 
 .align 6
 .LChaCha20_8x:
-	addi.d		$r3,$r3,-128
+	addi.d		$sp,$sp,-128
 
-	# Save the initial block counter in $r16
-	ld.w		$r16,$r8,0
+	# Save the initial block counter in $t4
+	ld.w		$t4,$a4,0
 	b			.Loop_outer_8x
 
 .align 5
 .Loop_outer_8x:
 	# Load constant
-	la.local		$r20,.Lsigma
-	xvldrepl.w		$xr0,$r20,4*0		# 'expa'
-	xvldrepl.w		$xr1,$r20,4*1		# 'nd 3'
-	xvldrepl.w		$xr2,$r20,4*2		# '2-by'
-	xvldrepl.w		$xr3,$r20,4*3		# 'te k'
+	la.local		$t8,.Lsigma
+	xvldrepl.w		$xr0,$t8,4*0		# 'expa'
+	xvldrepl.w		$xr1,$t8,4*1		# 'nd 3'
+	xvldrepl.w		$xr2,$t8,4*2		# '2-by'
+	xvldrepl.w		$xr3,$t8,4*3		# 'te k'
 
 	# Load key
-	xvldrepl.w		$xr4,$r7,4*0
-	xvldrepl.w		$xr5,$r7,4*1
-	xvldrepl.w		$xr6,$r7,4*2
-	xvldrepl.w		$xr7,$r7,4*3
-	xvldrepl.w		$xr8,$r7,4*4
-	xvldrepl.w		$xr9,$r7,4*5
-	xvldrepl.w		$xr10,$r7,4*6
-	xvldrepl.w		$xr11,$r7,4*7
+	xvldrepl.w		$xr4,$a3,4*0
+	xvldrepl.w		$xr5,$a3,4*1
+	xvldrepl.w		$xr6,$a3,4*2
+	xvldrepl.w		$xr7,$a3,4*3
+	xvldrepl.w		$xr8,$a3,4*4
+	xvldrepl.w		$xr9,$a3,4*5
+	xvldrepl.w		$xr10,$a3,4*6
+	xvldrepl.w		$xr11,$a3,4*7
 
 	# Load block counter
-	xvreplgr2vr.w	$xr12,$r16
+	xvreplgr2vr.w	$xr12,$t4
 
 	# Load nonce
-	xvldrepl.w		$xr13,$r8,4*1
-	xvldrepl.w		$xr14,$r8,4*2
-	xvldrepl.w		$xr15,$r8,4*3
+	xvldrepl.w		$xr13,$a4,4*1
+	xvldrepl.w		$xr14,$a4,4*2
+	xvldrepl.w		$xr15,$a4,4*3
 
 	# Get the correct block counter for each block
-	la.local		$r20,.Linc8x
-	xvld			$xr16,$r20,0
+	la.local		$t8,.Linc8x
+	xvld			$xr16,$t8,0
 	xvadd.w			$xr12,$xr12,$xr16
 
 	# Copy the initial states from @x[*] to @y[*]
@@ -863,7 +863,7 @@ ChaCha20_ctr32:
 	xvori.b			$xr31,$xr15,0
 
 	# Update states in @x[*] for 20 rounds
-	ori				$r20,$r0,10
+	ori				$t8,$zero,10
 	b				.Loop_8x
 
 .align 5
@@ -980,8 +980,8 @@ ChaCha20_ctr32:
 	xvxor.v		$xr4,$xr4,$xr9
 	xvrotri.w	$xr4,$xr4,25
 
-	addi.w		$r20,$r20,-1
-	bnez		$r20,.Loop_8x
+	addi.w		$t8,$t8,-1
+	bnez		$t8,.Loop_8x
 
 	# Get the final states by adding the initial states
 	xvadd.w		$xr0,$xr0,$xr16
@@ -1069,378 +1069,378 @@ ChaCha20_ctr32:
 	xvori.b		$xr31,$xr15,0
 	xvpermi.q	$xr31,$xr11,0x31
 
-	ori			$r20,$r0,64*8
-	bltu		$r6,$r20,.Ltail_8x
+	ori			$t8,$zero,64*8
+	bltu		$a2,$t8,.Ltail_8x
 
 	# Get the encrypted message by xor states with plaintext
-	xvld		$xr0,$r5,32*0
-	xvld		$xr1,$r5,32*1
-	xvld		$xr2,$r5,32*2
-	xvld		$xr3,$r5,32*3
+	xvld		$xr0,$a1,32*0
+	xvld		$xr1,$a1,32*1
+	xvld		$xr2,$a1,32*2
+	xvld		$xr3,$a1,32*3
 	xvxor.v		$xr0,$xr0,$xr16
 	xvxor.v		$xr1,$xr1,$xr24
 	xvxor.v		$xr2,$xr2,$xr17
 	xvxor.v		$xr3,$xr3,$xr25
-	xvst		$xr0,$r4,32*0
-	xvst		$xr1,$r4,32*1
-	xvst		$xr2,$r4,32*2
-	xvst		$xr3,$r4,32*3
+	xvst		$xr0,$a0,32*0
+	xvst		$xr1,$a0,32*1
+	xvst		$xr2,$a0,32*2
+	xvst		$xr3,$a0,32*3
 
-	xvld		$xr0,$r5,32*4
-	xvld		$xr1,$r5,32*5
-	xvld		$xr2,$r5,32*6
-	xvld		$xr3,$r5,32*7
+	xvld		$xr0,$a1,32*4
+	xvld		$xr1,$a1,32*5
+	xvld		$xr2,$a1,32*6
+	xvld		$xr3,$a1,32*7
 	xvxor.v		$xr0,$xr0,$xr18
 	xvxor.v		$xr1,$xr1,$xr26
 	xvxor.v		$xr2,$xr2,$xr19
 	xvxor.v		$xr3,$xr3,$xr27
-	xvst		$xr0,$r4,32*4
-	xvst		$xr1,$r4,32*5
-	xvst		$xr2,$r4,32*6
-	xvst		$xr3,$r4,32*7
+	xvst		$xr0,$a0,32*4
+	xvst		$xr1,$a0,32*5
+	xvst		$xr2,$a0,32*6
+	xvst		$xr3,$a0,32*7
 
-	xvld		$xr0,$r5,32*8
-	xvld		$xr1,$r5,32*9
-	xvld		$xr2,$r5,32*10
-	xvld		$xr3,$r5,32*11
+	xvld		$xr0,$a1,32*8
+	xvld		$xr1,$a1,32*9
+	xvld		$xr2,$a1,32*10
+	xvld		$xr3,$a1,32*11
 	xvxor.v		$xr0,$xr0,$xr20
 	xvxor.v		$xr1,$xr1,$xr28
 	xvxor.v		$xr2,$xr2,$xr21
 	xvxor.v		$xr3,$xr3,$xr29
-	xvst		$xr0,$r4,32*8
-	xvst		$xr1,$r4,32*9
-	xvst		$xr2,$r4,32*10
-	xvst		$xr3,$r4,32*11
+	xvst		$xr0,$a0,32*8
+	xvst		$xr1,$a0,32*9
+	xvst		$xr2,$a0,32*10
+	xvst		$xr3,$a0,32*11
 
-	xvld		$xr0,$r5,32*12
-	xvld		$xr1,$r5,32*13
-	xvld		$xr2,$r5,32*14
-	xvld		$xr3,$r5,32*15
+	xvld		$xr0,$a1,32*12
+	xvld		$xr1,$a1,32*13
+	xvld		$xr2,$a1,32*14
+	xvld		$xr3,$a1,32*15
 	xvxor.v		$xr0,$xr0,$xr22
 	xvxor.v		$xr1,$xr1,$xr30
 	xvxor.v		$xr2,$xr2,$xr23
 	xvxor.v		$xr3,$xr3,$xr31
-	xvst		$xr0,$r4,32*12
-	xvst		$xr1,$r4,32*13
-	xvst		$xr2,$r4,32*14
-	xvst		$xr3,$r4,32*15
+	xvst		$xr0,$a0,32*12
+	xvst		$xr1,$a0,32*13
+	xvst		$xr2,$a0,32*14
+	xvst		$xr3,$a0,32*15
 
-	addi.d		$r6,$r6,-64*8
-	beqz		$r6,.Ldone_8x
-	addi.d		$r5,$r5,64*8
-	addi.d		$r4,$r4,64*8
-	addi.w		$r16,$r16,8
+	addi.d		$a2,$a2,-64*8
+	beqz		$a2,.Ldone_8x
+	addi.d		$a1,$a1,64*8
+	addi.d		$a0,$a0,64*8
+	addi.w		$t4,$t4,8
 	b			.Loop_outer_8x
 
 .Ltail_8x:
 	# Handle the tail for 8x (1 <= tail_len <= 511)
-	ori			$r20,$r0,448
-	bgeu		$r6,$r20,.L448_or_more8x
-	ori			$r20,$r0,384
-	bgeu		$r6,$r20,.L384_or_more8x
-	ori			$r20,$r0,320
-	bgeu		$r6,$r20,.L320_or_more8x
-	ori			$r20,$r0,256
-	bgeu		$r6,$r20,.L256_or_more8x
-	ori			$r20,$r0,192
-	bgeu		$r6,$r20,.L192_or_more8x
-	ori			$r20,$r0,128
-	bgeu		$r6,$r20,.L128_or_more8x
-	ori			$r20,$r0,64
-	bgeu		$r6,$r20,.L64_or_more8x
+	ori			$t8,$zero,448
+	bgeu		$a2,$t8,.L448_or_more8x
+	ori			$t8,$zero,384
+	bgeu		$a2,$t8,.L384_or_more8x
+	ori			$t8,$zero,320
+	bgeu		$a2,$t8,.L320_or_more8x
+	ori			$t8,$zero,256
+	bgeu		$a2,$t8,.L256_or_more8x
+	ori			$t8,$zero,192
+	bgeu		$a2,$t8,.L192_or_more8x
+	ori			$t8,$zero,128
+	bgeu		$a2,$t8,.L128_or_more8x
+	ori			$t8,$zero,64
+	bgeu		$a2,$t8,.L64_or_more8x
 
-	xvst		$xr16,$r3,32*0
-	xvst		$xr24,$r3,32*1
-	move		$r20,$r0
+	xvst		$xr16,$sp,32*0
+	xvst		$xr24,$sp,32*1
+	move		$t8,$zero
 	b			.Loop_tail_8x
 
 .align 5
 .L64_or_more8x:
-	xvld		$xr0,$r5,32*0
-	xvld		$xr1,$r5,32*1
+	xvld		$xr0,$a1,32*0
+	xvld		$xr1,$a1,32*1
 	xvxor.v		$xr0,$xr0,$xr16
 	xvxor.v		$xr1,$xr1,$xr24
-	xvst		$xr0,$r4,32*0
-	xvst		$xr1,$r4,32*1
+	xvst		$xr0,$a0,32*0
+	xvst		$xr1,$a0,32*1
 
-	addi.d		$r6,$r6,-64
-	beqz		$r6,.Ldone_8x
-	addi.d		$r5,$r5,64
-	addi.d		$r4,$r4,64
-	xvst		$xr17,$r3,32*0
-	xvst		$xr25,$r3,32*1
-	move		$r20,$r0
+	addi.d		$a2,$a2,-64
+	beqz		$a2,.Ldone_8x
+	addi.d		$a1,$a1,64
+	addi.d		$a0,$a0,64
+	xvst		$xr17,$sp,32*0
+	xvst		$xr25,$sp,32*1
+	move		$t8,$zero
 	b			.Loop_tail_8x
 
 .align 5
 .L128_or_more8x:
-	xvld		$xr0,$r5,32*0
-	xvld		$xr1,$r5,32*1
-	xvld		$xr2,$r5,32*2
-	xvld		$xr3,$r5,32*3
+	xvld		$xr0,$a1,32*0
+	xvld		$xr1,$a1,32*1
+	xvld		$xr2,$a1,32*2
+	xvld		$xr3,$a1,32*3
 	xvxor.v		$xr0,$xr0,$xr16
 	xvxor.v		$xr1,$xr1,$xr24
 	xvxor.v		$xr2,$xr2,$xr17
 	xvxor.v		$xr3,$xr3,$xr25
-	xvst		$xr0,$r4,32*0
-	xvst		$xr1,$r4,32*1
-	xvst		$xr2,$r4,32*2
-	xvst		$xr3,$r4,32*3
+	xvst		$xr0,$a0,32*0
+	xvst		$xr1,$a0,32*1
+	xvst		$xr2,$a0,32*2
+	xvst		$xr3,$a0,32*3
 
-	addi.d		$r6,$r6,-128
-	beqz		$r6,.Ldone_8x
-	addi.d		$r5,$r5,128
-	addi.d		$r4,$r4,128
-	xvst		$xr18,$r3,32*0
-	xvst		$xr26,$r3,32*1
-	move		$r20,$r0
+	addi.d		$a2,$a2,-128
+	beqz		$a2,.Ldone_8x
+	addi.d		$a1,$a1,128
+	addi.d		$a0,$a0,128
+	xvst		$xr18,$sp,32*0
+	xvst		$xr26,$sp,32*1
+	move		$t8,$zero
 	b			.Loop_tail_8x
 
 .align 5
 .L192_or_more8x:
-	xvld		$xr0,$r5,32*0
-	xvld		$xr1,$r5,32*1
-	xvld		$xr2,$r5,32*2
-	xvld		$xr3,$r5,32*3
+	xvld		$xr0,$a1,32*0
+	xvld		$xr1,$a1,32*1
+	xvld		$xr2,$a1,32*2
+	xvld		$xr3,$a1,32*3
 	xvxor.v		$xr0,$xr0,$xr16
 	xvxor.v		$xr1,$xr1,$xr24
 	xvxor.v		$xr2,$xr2,$xr17
 	xvxor.v		$xr3,$xr3,$xr25
-	xvst		$xr0,$r4,32*0
-	xvst		$xr1,$r4,32*1
-	xvst		$xr2,$r4,32*2
-	xvst		$xr3,$r4,32*3
+	xvst		$xr0,$a0,32*0
+	xvst		$xr1,$a0,32*1
+	xvst		$xr2,$a0,32*2
+	xvst		$xr3,$a0,32*3
 
-	xvld		$xr0,$r5,32*4
-	xvld		$xr1,$r5,32*5
+	xvld		$xr0,$a1,32*4
+	xvld		$xr1,$a1,32*5
 	xvxor.v		$xr0,$xr0,$xr18
 	xvxor.v		$xr1,$xr1,$xr26
-	xvst		$xr0,$r4,32*4
-	xvst		$xr1,$r4,32*5
+	xvst		$xr0,$a0,32*4
+	xvst		$xr1,$a0,32*5
 
-	addi.d		$r6,$r6,-192
-	beqz		$r6,.Ldone_8x
-	addi.d		$r5,$r5,192
-	addi.d		$r4,$r4,192
-	xvst		$xr19,$r3,32*0
-	xvst		$xr27,$r3,32*1
-	move		$r20,$r0
+	addi.d		$a2,$a2,-192
+	beqz		$a2,.Ldone_8x
+	addi.d		$a1,$a1,192
+	addi.d		$a0,$a0,192
+	xvst		$xr19,$sp,32*0
+	xvst		$xr27,$sp,32*1
+	move		$t8,$zero
 	b			.Loop_tail_8x
 
 .align 5
 .L256_or_more8x:
-	xvld		$xr0,$r5,32*0
-	xvld		$xr1,$r5,32*1
-	xvld		$xr2,$r5,32*2
-	xvld		$xr3,$r5,32*3
+	xvld		$xr0,$a1,32*0
+	xvld		$xr1,$a1,32*1
+	xvld		$xr2,$a1,32*2
+	xvld		$xr3,$a1,32*3
 	xvxor.v		$xr0,$xr0,$xr16
 	xvxor.v		$xr1,$xr1,$xr24
 	xvxor.v		$xr2,$xr2,$xr17
 	xvxor.v		$xr3,$xr3,$xr25
-	xvst		$xr0,$r4,32*0
-	xvst		$xr1,$r4,32*1
-	xvst		$xr2,$r4,32*2
-	xvst		$xr3,$r4,32*3
+	xvst		$xr0,$a0,32*0
+	xvst		$xr1,$a0,32*1
+	xvst		$xr2,$a0,32*2
+	xvst		$xr3,$a0,32*3
 
-	xvld		$xr0,$r5,32*4
-	xvld		$xr1,$r5,32*5
-	xvld		$xr2,$r5,32*6
-	xvld		$xr3,$r5,32*7
+	xvld		$xr0,$a1,32*4
+	xvld		$xr1,$a1,32*5
+	xvld		$xr2,$a1,32*6
+	xvld		$xr3,$a1,32*7
 	xvxor.v		$xr0,$xr0,$xr18
 	xvxor.v		$xr1,$xr1,$xr26
 	xvxor.v		$xr2,$xr2,$xr19
 	xvxor.v		$xr3,$xr3,$xr27
-	xvst		$xr0,$r4,32*4
-	xvst		$xr1,$r4,32*5
-	xvst		$xr2,$r4,32*6
-	xvst		$xr3,$r4,32*7
+	xvst		$xr0,$a0,32*4
+	xvst		$xr1,$a0,32*5
+	xvst		$xr2,$a0,32*6
+	xvst		$xr3,$a0,32*7
 
-	addi.d		$r6,$r6,-256
-	beqz		$r6,.Ldone_8x
-	addi.d		$r5,$r5,256
-	addi.d		$r4,$r4,256
-	xvst		$xr20,$r3,32*0
-	xvst		$xr28,$r3,32*1
-	move		$r20,$r0
+	addi.d		$a2,$a2,-256
+	beqz		$a2,.Ldone_8x
+	addi.d		$a1,$a1,256
+	addi.d		$a0,$a0,256
+	xvst		$xr20,$sp,32*0
+	xvst		$xr28,$sp,32*1
+	move		$t8,$zero
 	b			.Loop_tail_8x
 
 .align 5
 .L320_or_more8x:
-	xvld		$xr0,$r5,32*0
-	xvld		$xr1,$r5,32*1
-	xvld		$xr2,$r5,32*2
-	xvld		$xr3,$r5,32*3
+	xvld		$xr0,$a1,32*0
+	xvld		$xr1,$a1,32*1
+	xvld		$xr2,$a1,32*2
+	xvld		$xr3,$a1,32*3
 	xvxor.v		$xr0,$xr0,$xr16
 	xvxor.v		$xr1,$xr1,$xr24
 	xvxor.v		$xr2,$xr2,$xr17
 	xvxor.v		$xr3,$xr3,$xr25
-	xvst		$xr0,$r4,32*0
-	xvst		$xr1,$r4,32*1
-	xvst		$xr2,$r4,32*2
-	xvst		$xr3,$r4,32*3
+	xvst		$xr0,$a0,32*0
+	xvst		$xr1,$a0,32*1
+	xvst		$xr2,$a0,32*2
+	xvst		$xr3,$a0,32*3
 
-	xvld		$xr0,$r5,32*4
-	xvld		$xr1,$r5,32*5
-	xvld		$xr2,$r5,32*6
-	xvld		$xr3,$r5,32*7
+	xvld		$xr0,$a1,32*4
+	xvld		$xr1,$a1,32*5
+	xvld		$xr2,$a1,32*6
+	xvld		$xr3,$a1,32*7
 	xvxor.v		$xr0,$xr0,$xr18
 	xvxor.v		$xr1,$xr1,$xr26
 	xvxor.v		$xr2,$xr2,$xr19
 	xvxor.v		$xr3,$xr3,$xr27
-	xvst		$xr0,$r4,32*4
-	xvst		$xr1,$r4,32*5
-	xvst		$xr2,$r4,32*6
-	xvst		$xr3,$r4,32*7
+	xvst		$xr0,$a0,32*4
+	xvst		$xr1,$a0,32*5
+	xvst		$xr2,$a0,32*6
+	xvst		$xr3,$a0,32*7
 
-	xvld		$xr0,$r5,32*8
-	xvld		$xr1,$r5,32*9
+	xvld		$xr0,$a1,32*8
+	xvld		$xr1,$a1,32*9
 	xvxor.v		$xr0,$xr0,$xr20
 	xvxor.v		$xr1,$xr1,$xr28
-	xvst		$xr0,$r4,32*8
-	xvst		$xr1,$r4,32*9
+	xvst		$xr0,$a0,32*8
+	xvst		$xr1,$a0,32*9
 
-	addi.d		$r6,$r6,-320
-	beqz		$r6,.Ldone_8x
-	addi.d		$r5,$r5,320
-	addi.d		$r4,$r4,320
-	xvst		$xr21,$r3,32*0
-	xvst		$xr29,$r3,32*1
-	move		$r20,$r0
+	addi.d		$a2,$a2,-320
+	beqz		$a2,.Ldone_8x
+	addi.d		$a1,$a1,320
+	addi.d		$a0,$a0,320
+	xvst		$xr21,$sp,32*0
+	xvst		$xr29,$sp,32*1
+	move		$t8,$zero
 	b			.Loop_tail_8x
 
 .align 5
 .L384_or_more8x:
-	xvld		$xr0,$r5,32*0
-	xvld		$xr1,$r5,32*1
-	xvld		$xr2,$r5,32*2
-	xvld		$xr3,$r5,32*3
+	xvld		$xr0,$a1,32*0
+	xvld		$xr1,$a1,32*1
+	xvld		$xr2,$a1,32*2
+	xvld		$xr3,$a1,32*3
 	xvxor.v		$xr0,$xr0,$xr16
 	xvxor.v		$xr1,$xr1,$xr24
 	xvxor.v		$xr2,$xr2,$xr17
 	xvxor.v		$xr3,$xr3,$xr25
-	xvst		$xr0,$r4,32*0
-	xvst		$xr1,$r4,32*1
-	xvst		$xr2,$r4,32*2
-	xvst		$xr3,$r4,32*3
+	xvst		$xr0,$a0,32*0
+	xvst		$xr1,$a0,32*1
+	xvst		$xr2,$a0,32*2
+	xvst		$xr3,$a0,32*3
 
-	xvld		$xr0,$r5,32*4
-	xvld		$xr1,$r5,32*5
-	xvld		$xr2,$r5,32*6
-	xvld		$xr3,$r5,32*7
+	xvld		$xr0,$a1,32*4
+	xvld		$xr1,$a1,32*5
+	xvld		$xr2,$a1,32*6
+	xvld		$xr3,$a1,32*7
 	xvxor.v		$xr0,$xr0,$xr18
 	xvxor.v		$xr1,$xr1,$xr26
 	xvxor.v		$xr2,$xr2,$xr19
 	xvxor.v		$xr3,$xr3,$xr27
-	xvst		$xr0,$r4,32*4
-	xvst		$xr1,$r4,32*5
-	xvst		$xr2,$r4,32*6
-	xvst		$xr3,$r4,32*7
+	xvst		$xr0,$a0,32*4
+	xvst		$xr1,$a0,32*5
+	xvst		$xr2,$a0,32*6
+	xvst		$xr3,$a0,32*7
 
-	xvld		$xr0,$r5,32*8
-	xvld		$xr1,$r5,32*9
-	xvld		$xr2,$r5,32*10
-	xvld		$xr3,$r5,32*11
+	xvld		$xr0,$a1,32*8
+	xvld		$xr1,$a1,32*9
+	xvld		$xr2,$a1,32*10
+	xvld		$xr3,$a1,32*11
 	xvxor.v		$xr0,$xr0,$xr20
 	xvxor.v		$xr1,$xr1,$xr28
 	xvxor.v		$xr2,$xr2,$xr21
 	xvxor.v		$xr3,$xr3,$xr29
-	xvst		$xr0,$r4,32*8
-	xvst		$xr1,$r4,32*9
-	xvst		$xr2,$r4,32*10
-	xvst		$xr3,$r4,32*11
+	xvst		$xr0,$a0,32*8
+	xvst		$xr1,$a0,32*9
+	xvst		$xr2,$a0,32*10
+	xvst		$xr3,$a0,32*11
 
-	addi.d		$r6,$r6,-384
-	beqz		$r6,.Ldone_8x
-	addi.d		$r5,$r5,384
-	addi.d		$r4,$r4,384
-	xvst		$xr22,$r3,32*0
-	xvst		$xr30,$r3,32*1
-	move		$r20,$r0
+	addi.d		$a2,$a2,-384
+	beqz		$a2,.Ldone_8x
+	addi.d		$a1,$a1,384
+	addi.d		$a0,$a0,384
+	xvst		$xr22,$sp,32*0
+	xvst		$xr30,$sp,32*1
+	move		$t8,$zero
 	b			.Loop_tail_8x
 
 .align 5
 .L448_or_more8x:
-	xvld		$xr0,$r5,32*0
-	xvld		$xr1,$r5,32*1
-	xvld		$xr2,$r5,32*2
-	xvld		$xr3,$r5,32*3
+	xvld		$xr0,$a1,32*0
+	xvld		$xr1,$a1,32*1
+	xvld		$xr2,$a1,32*2
+	xvld		$xr3,$a1,32*3
 	xvxor.v		$xr0,$xr0,$xr16
 	xvxor.v		$xr1,$xr1,$xr24
 	xvxor.v		$xr2,$xr2,$xr17
 	xvxor.v		$xr3,$xr3,$xr25
-	xvst		$xr0,$r4,32*0
-	xvst		$xr1,$r4,32*1
-	xvst		$xr2,$r4,32*2
-	xvst		$xr3,$r4,32*3
+	xvst		$xr0,$a0,32*0
+	xvst		$xr1,$a0,32*1
+	xvst		$xr2,$a0,32*2
+	xvst		$xr3,$a0,32*3
 
-	xvld		$xr0,$r5,32*4
-	xvld		$xr1,$r5,32*5
-	xvld		$xr2,$r5,32*6
-	xvld		$xr3,$r5,32*7
+	xvld		$xr0,$a1,32*4
+	xvld		$xr1,$a1,32*5
+	xvld		$xr2,$a1,32*6
+	xvld		$xr3,$a1,32*7
 	xvxor.v		$xr0,$xr0,$xr18
 	xvxor.v		$xr1,$xr1,$xr26
 	xvxor.v		$xr2,$xr2,$xr19
 	xvxor.v		$xr3,$xr3,$xr27
-	xvst		$xr0,$r4,32*4
-	xvst		$xr1,$r4,32*5
-	xvst		$xr2,$r4,32*6
-	xvst		$xr3,$r4,32*7
+	xvst		$xr0,$a0,32*4
+	xvst		$xr1,$a0,32*5
+	xvst		$xr2,$a0,32*6
+	xvst		$xr3,$a0,32*7
 
-	xvld		$xr0,$r5,32*8
-	xvld		$xr1,$r5,32*9
-	xvld		$xr2,$r5,32*10
-	xvld		$xr3,$r5,32*11
+	xvld		$xr0,$a1,32*8
+	xvld		$xr1,$a1,32*9
+	xvld		$xr2,$a1,32*10
+	xvld		$xr3,$a1,32*11
 	xvxor.v		$xr0,$xr0,$xr20
 	xvxor.v		$xr1,$xr1,$xr28
 	xvxor.v		$xr2,$xr2,$xr21
 	xvxor.v		$xr3,$xr3,$xr29
-	xvst		$xr0,$r4,32*8
-	xvst		$xr1,$r4,32*9
-	xvst		$xr2,$r4,32*10
-	xvst		$xr3,$r4,32*11
+	xvst		$xr0,$a0,32*8
+	xvst		$xr1,$a0,32*9
+	xvst		$xr2,$a0,32*10
+	xvst		$xr3,$a0,32*11
 
-	xvld		$xr0,$r5,32*12
-	xvld		$xr1,$r5,32*13
+	xvld		$xr0,$a1,32*12
+	xvld		$xr1,$a1,32*13
 	xvxor.v		$xr0,$xr0,$xr22
 	xvxor.v		$xr1,$xr1,$xr30
-	xvst		$xr0,$r4,32*12
-	xvst		$xr1,$r4,32*13
+	xvst		$xr0,$a0,32*12
+	xvst		$xr1,$a0,32*13
 
-	addi.d		$r6,$r6,-448
-	beqz		$r6,.Ldone_8x
-	addi.d		$r5,$r5,448
-	addi.d		$r4,$r4,448
-	xvst		$xr23,$r3,32*0
-	xvst		$xr31,$r3,32*1
-	move		$r20,$r0
+	addi.d		$a2,$a2,-448
+	beqz		$a2,.Ldone_8x
+	addi.d		$a1,$a1,448
+	addi.d		$a0,$a0,448
+	xvst		$xr23,$sp,32*0
+	xvst		$xr31,$sp,32*1
+	move		$t8,$zero
 	b			.Loop_tail_8x
 
 .Loop_tail_8x:
 	# Xor input with states byte by byte
-	ldx.bu		$r17,$r5,$r20
-	ldx.bu		$r18,$r3,$r20
-	xor			$r17,$r17,$r18
-	stx.b		$r17,$r4,$r20
-	addi.w		$r20,$r20,1
-	addi.d		$r6,$r6,-1
-	bnez		$r6,.Loop_tail_8x
+	ldx.bu		$t5,$a1,$t8
+	ldx.bu		$t6,$sp,$t8
+	xor			$t5,$t5,$t6
+	stx.b		$t5,$a0,$t8
+	addi.w		$t8,$t8,1
+	addi.d		$a2,$a2,-1
+	bnez		$a2,.Loop_tail_8x
 	b			.Ldone_8x
 
 .Ldone_8x:
-	addi.d		$r3,$r3,128
+	addi.d		$sp,$sp,128
 	b			.Lrestore_saved_fpr
 
 .Lrestore_saved_fpr:
-	fld.d		$f24,$r3,0
-	fld.d		$f25,$r3,8
-	fld.d		$f26,$r3,16
-	fld.d		$f27,$r3,24
-	fld.d		$f28,$r3,32
-	fld.d		$f29,$r3,40
-	fld.d		$f30,$r3,48
-	fld.d		$f31,$r3,56
-	addi.d		$r3,$r3,64
+	fld.d		$f24,$sp,0
+	fld.d		$f25,$sp,8
+	fld.d		$f26,$sp,16
+	fld.d		$f27,$sp,24
+	fld.d		$f28,$sp,32
+	fld.d		$f29,$sp,40
+	fld.d		$f30,$sp,48
+	fld.d		$f31,$sp,56
+	addi.d		$sp,$sp,64
 .Lno_data:
 .Lend:
-	jr	$r1
+	jr	$ra
 .size ChaCha20_ctr32,.-ChaCha20_ctr32
