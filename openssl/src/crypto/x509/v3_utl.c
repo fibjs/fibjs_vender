@@ -719,10 +719,12 @@ static int wildcard_match(const unsigned char *prefix, size_t prefix_len,
     /*
      * Check that the part matched by the wildcard contains only
      * permitted characters and only matches a single label unless
-     * allow_multi is set.
+     * allow_multi is set.  Underscores are permitted as well: real-world
+     * DNS names such as "mcp_xy.example.com" use them, even though they
+     * are not hostname characters per RFC 952.
      */
     for (p = wildcard_start; p != wildcard_end; ++p)
-        if (!(('0' <= *p && *p <= '9') || ('A' <= *p && *p <= 'Z') || ('a' <= *p && *p <= 'z') || *p == '-' || (allow_multi && *p == '.')))
+        if (!(('0' <= *p && *p <= '9') || ('A' <= *p && *p <= 'Z') || ('a' <= *p && *p <= 'z') || *p == '-' || *p == '_' || (allow_multi && *p == '.')))
             return 0;
     return 1;
 }
