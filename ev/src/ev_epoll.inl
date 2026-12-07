@@ -242,19 +242,10 @@ epoll_poll (EV_P_ ev_tstamp timeout)
 static int
 epoll_epoll_create (void)
 {
-  int fd;
+  int fd = epoll_create (256);
 
-#if defined EPOLL_CLOEXEC && !defined __ANDROID__
-  fd = epoll_create1 (EPOLL_CLOEXEC);
-
-  if (fd < 0 && (errno == EINVAL || errno == ENOSYS))
-#endif
-    {
-      fd = epoll_create (256);
-
-      if (fd >= 0)
-        fcntl (fd, F_SETFD, FD_CLOEXEC);
-    }
+  if (fd >= 0)
+    fcntl (fd, F_SETFD, FD_CLOEXEC);
 
   return fd;
 }
