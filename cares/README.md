@@ -1,8 +1,8 @@
-## fibjs 说明（vendored c-ares 1.34.8）
+## fibjs 说明（vendored c-ares 1.34.9）
 
-- 版本：**c-ares 1.34.8**（2026-07-07），取源为 GitHub tag 归档
-  `https://github.com/c-ares/c-ares/archive/refs/tags/v1.34.8.tar.gz`（sha256 见提交说明）。
-  注意 **不要**用 release 包 `c-ares-1.34.8.tar.gz`：它没有仓库里的 `config/<os>/ares_config.h`，
+- 版本：**c-ares 1.34.9**，取源为 GitHub tag 归档
+  `https://github.com/c-ares/c-ares/archive/refs/tags/v1.34.9.tar.gz`（sha256 见提交说明）。
+  注意 **不要**用 release 包 `c-ares-1.34.9.tar.gz`：它没有仓库里的 `config/<os>/ares_config.h`，
   且 `include/ares_build.h` 是"在构建机 configure 生成"的版本（会固化 build host 的探测结果）。
 - 目录内容：
   - `include/`：`ares.h`、`ares_dns.h`、`ares_dns_record.h`、`ares_nameser.h`、`ares_version.h` 来自 tag 归档；
@@ -13,12 +13,13 @@
   - `config/<os>/ares_config.h`：POSIX 下由 `ares_setup.h` 在 `HAVE_CONFIG_H` 时包含的平台配置。
     `config/iphone/` 是 `config/darwin/` 的副本，只是去掉了 `HAVE_SYS_RANDOM_H`
     （iOS SDK 没有 `<sys/random.h>`，c-ares 会退回 `arc4random_buf`）。
-    `config/linux/` 是用本仓库 vendored 的 **1.34.8** 源码执行 `./configure --disable-shared` 生成；
+    `config/linux/` 是用 **1.34.8** 源码执行 `./configure --disable-shared` 生成，1.34.9 升级时沿用；
     其余平台（aix/android/cygwin/darwin/freebsd/netbsd/openbsd/sunos）沿用 node `deps/cares/config/`
     （1.26 世代生成、已被 node 用在 1.34.x 上）。若某个平台编译报缺宏，用该平台的 configure/CMake 重新生成即可。
   - Windows 不使用 `ares_config.h`：`ares_setup.h` 走 `src/lib/config-win32.h`。
 - 构建：`CMakeLists.txt` 只做三件事——`CARES_STATICLIB`、按平台选 `config/<os>` 与 `HAVE_CONFIG_H`（Windows 换成
   `CARES_PULL_WS2TCPIP_H`）、POSIX 追加 `-std=gnu11`；其余交给 `build_tools/cmake/Library.cmake`。
+- 升级与补丁约束见 `PATCHES.md`。
 - 用法（fibjs 侧）：`dns.resolve*` / `dns.reverse` / `Resolver` / `getServers` / `setServers`，
   即 Node 用 c-ares 的那部分；`dns.lookup` / `lookupService` 与 Node 一致走 libuv。
   详见 `plans/dns-cares-node-compat-plan.md`。
