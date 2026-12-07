@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.10)
 get_filename_component(lib_name ${CMAKE_CURRENT_SOURCE_DIR} NAME)
 project(${lib_name})
 
-# brotli 1.2.0, static library (c/common + c/enc + c/dec).
+# brotli 1.2.1, static library (c/common + c/enc + c/dec).
 #
 # Only the library sources are vendored: c/tools/, java/, js/, research/ and
 # the fuzzers are not, so libbrotli.a carries the plain encoder/decoder API this
@@ -11,7 +11,7 @@ project(${lib_name})
 # BrotliDecoderDecompress, BrotliDecoderDecompressStream) plus the parameter and
 # constant tables the zlib module exposes as zlib.constants.
 #
-# Upstream provenance: https://github.com/google/brotli tag v1.2.0, the whole
+# Upstream provenance: https://github.com/google/brotli tag v1.2.1, the whole
 # c/{common,enc,dec,include} subtree, kept in its original layout because the
 # sources include each other through paths relative to c/ (for example
 # "enc/encode.h").
