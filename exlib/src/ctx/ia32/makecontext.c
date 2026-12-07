@@ -25,13 +25,16 @@ void ctx_makecontext(ctx_ucontext_t* ucp, void (*func)(void), int argc, ...)
     ctx_greg_t *sp, *argp;
     va_list va;
     int i;
-    unsigned int uc_link;
-
-    uc_link = (argc > 6 ? argc - 6 : 0) + 1;
 
     sp = (ctx_greg_t*)((uintptr_t)ucp->uc_stack.ss_sp + ucp->uc_stack.ss_size);
-    sp -= uc_link;
-    sp = (ctx_greg_t*)(((uintptr_t)sp & -16L) - 8);
+    // Reserve the return address (the trampoline), the arguments and the link
+    // pointer the trampoline reads.
+    sp -= argc + 2;
+    // The i386 ABI expects esp % 16 == 12 on function entry, because the call
+    // has pushed the four byte return address.  Compilers that enable SSE2 for
+    // ia32 (Alpine's gcc defaults to -march=pentium-m) spill 16-byte objects
+    // with aligned moves, and those fault when the entry stack is off by four.
+    sp = (ctx_greg_t*)(((uintptr_t)sp & -16L) - 4);
 
     ucp->uc_mcontext.gregs[REG_EIP] = (uintptr_t)func;
     ucp->uc_mcontext.gregs[REG_EBX] = (uintptr_t)argc;
