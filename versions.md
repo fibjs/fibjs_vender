@@ -36,7 +36,7 @@ snapshot is listed.
 | `usrsctp` | 0.9.5.0 | https://github.com/sctplab/usrsctp |
 | `uv` | 1.53.0 | https://github.com/libuv/libuv |
 | `v8` | 13.9.210.0 | https://chromium.googlesource.com/v8/v8 |
-| `webkitgtk` | 2.38.6 headers | https://webkitgtk.org/ |
+| `webkitgtk` | 2.38.6 headers (pinned) | https://webkitgtk.org/ |
 | `zlib` | 1.4 | https://github.com/madler/zlib |
 | `zstd` | 1.6.0 | https://github.com/facebook/zstd |
 
@@ -44,5 +44,6 @@ Deliberately not updated in the 2026-12 pass:
 
 - `v8`, `abseil` and `unicode` (ICU): coupled; update together, see
   `plans/v8-15.9-upgrade-plan-2026-12-06.md`.
-- `webkitgtk`: the 2.54.x headers need GLib/GIO 2.66 (`GUri`,
-  `GTlsProtocolVersion`); the build images still carry 2.64.
+- `webkitgtk`: pinned at 2.38.6. Do not upgrade it in future passes; it only
+  provides compile-time headers for the Linux GUI build, and newer headers need
+  a newer GLib/GIO than the build images carry.
