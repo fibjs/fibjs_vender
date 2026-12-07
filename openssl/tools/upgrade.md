@@ -1,6 +1,6 @@
 # OpenSSL upgrade guide
 
-Current snapshot: **4.1.0** (`tools/targets.json`).
+Current snapshot: **4.1.1** (`tools/targets.json`).
 
 `vender/openssl/tools` holds the generator only. `include/`, `src/`, `cmake/`
 and `patches/` form the snapshot that fibjs compiles directly with CMake.
@@ -33,10 +33,10 @@ and `patches/` form the snapshot that fibjs compiles directly with CMake.
 ```sh
 cd vender/openssl
 mkdir -p build
-curl -L -o build/openssl-4.1.0.tar.gz \
-  https://github.com/openssl/openssl/releases/download/openssl-4.1.0/openssl-4.1.0.tar.gz
-echo "50c17baf54cb008f6ce42d50deb4b28050a1aad711636cabd4b241c7e90cc2fd  build/openssl-4.1.0.tar.gz" | sha256sum -c
-tar xzf build/openssl-4.1.0.tar.gz -C build/
+curl -L -o build/openssl-4.1.1.tar.gz \
+  https://github.com/openssl/openssl/releases/download/openssl-4.1.1/openssl-4.1.1.tar.gz
+echo "cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62  build/openssl-4.1.1.tar.gz" | sha256sum -c
+tar xzf build/openssl-4.1.1.tar.gz -C build/
 ```
 
 `build/` is ignored by git.
@@ -47,7 +47,7 @@ Edit `tools/targets.json`:
 
 ```json
 {
-  "version": "4.1.0",
+  "version": "4.1.1",
   "targets": [ ... ]
 }
 ```
