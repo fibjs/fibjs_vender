@@ -53,10 +53,6 @@ private:
 
 static OSTls th_current;
 static OSTls th_current_task;
-#else
-thread_local void* th_current;
-thread_local void* th_current_task;
-#endif
 
 void set_current_task(Thread_base* task)
 {
@@ -66,6 +62,41 @@ void set_current_task(Thread_base* task)
 Thread_base* get_current_task()
 {
     return (Thread_base*)th_current_task;
+}
+#else
+static EXLIB_THREAD_LOCAL void* th_current;
+static EXLIB_THREAD_LOCAL Thread_base* t_current_task = nullptr;
+static EXLIB_THREAD_LOCAL void** t_current_tls = nullptr;
+
+void set_current_task(Thread_base* task)
+{
+    t_current_task = task;
+    t_current_tls = task ? task->m_tls : nullptr;
+}
+
+Thread_base* get_current_task()
+{
+    return t_current_task;
+}
+
+// Noinline: callers must not cache the TLS address across a suspension, a
+// migrated fiber runs on a different OS thread afterwards.
+EXLIB_NOINLINE void** tls_current_slots()
+{
+    void** slots = t_current_tls;
+
+#ifndef EXLIB_TLS_UNCHECKED
+    if (slots == nullptr)
+        tls_abort_unbound();
+#endif
+
+    return slots;
+}
+#endif
+
+Thread_base* Thread_base::current()
+{
+    return get_current_task();
 }
 
 void* OSThread::Entry(void* arg)

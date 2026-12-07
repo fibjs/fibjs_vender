@@ -17,6 +17,7 @@
 #include "exlib/include/service.h"
 #include "exlib/include/utils.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdint>
@@ -26,6 +27,9 @@
 namespace {
 
 volatile size_t g_sink;
+
+exlib::fiber_local<intptr_t> g_tls_value;
+exlib::fiber_local<intptr_t> g_tls_default { 7 };
 
 static double now_sec()
 {
@@ -90,17 +94,40 @@ TEST(exlib_lock_perf, per_call_bookkeeping)
 
     std::printf("[lock perf] per-call bookkeeping\n");
 
+    bench("compiler barrier only", [&] {
+        std::atomic_signal_fence(std::memory_order_seq_cst);
+        return (size_t)1;
+    });
+
     bench("OSThread::current() (TLS)", [&] {
+        std::atomic_signal_fence(std::memory_order_seq_cst);
         return (size_t)(exlib::OSThread::current() != NULL);
     });
 
     bench("Thread_base::current()", [&] {
+        std::atomic_signal_fence(std::memory_order_seq_cst);
         return (size_t)(exlib::Thread_base::current() != NULL);
     });
 
     bench("exlib::spinlock lock/unlock", [&] {
         sl.lock();
         sl.unlock();
+        return (size_t)1;
+    });
+
+    bench("fiber_local<intptr_t> read", [&] {
+        std::atomic_signal_fence(std::memory_order_seq_cst);
+        return (size_t)g_tls_value.get();
+    });
+
+    bench("fiber_local<intptr_t> default read", [&] {
+        std::atomic_signal_fence(std::memory_order_seq_cst);
+        return (size_t)g_tls_default.get();
+    });
+
+    bench("fiber_local<intptr_t> write", [&] {
+        std::atomic_signal_fence(std::memory_order_seq_cst);
+        g_tls_value = 1;
         return (size_t)1;
     });
 }

@@ -158,9 +158,10 @@ public:
 
 // The execution unit of the calling thread: the fiber a service thread is
 // currently running, otherwise the OS thread itself.  The scheduler caches it
-// in thread local storage (Service::run_fiber / before_next, OSThread::Entry)
-// so Thread_base::current() is a TLS load instead of a dynamic_cast, which every
-// uncontended lock operation used to pay.
+// in thread local storage (Service::run_fiber / before_next, OSThread::Entry).
+// Both accessors are out-of-line on purpose: a fiber can migrate between OS
+// threads while suspended, so an inlined TLS read could keep using the previous
+// thread's storage.
 void set_current_task(Thread_base* task);
 Thread_base* get_current_task();
 

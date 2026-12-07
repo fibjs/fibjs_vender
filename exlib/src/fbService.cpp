@@ -36,13 +36,6 @@ void Service::init(int32_t workers)
     }
 }
 
-Thread_base* Thread_base::current()
-{
-    // Kept in sync by the scheduler (see run_fiber / before_next) and by
-    // OSThread::Entry / bindCurrent, so this is a thread local load.
-    return get_current_task();
-}
-
 Service::Service()
     : m_master(s_service)
     , m_main(this, NULL, NULL)

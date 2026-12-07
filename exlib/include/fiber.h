@@ -46,6 +46,7 @@ public:
 class Thread_base : public Task_base {
 public:
     Thread_base();
+    virtual ~Thread_base();
 
 public:
     virtual void join()
