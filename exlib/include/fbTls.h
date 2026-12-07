@@ -13,6 +13,18 @@
 #include <type_traits>
 #include <utility>
 
+/* Keep this header self-contained: V8 includes it directly, without going
+ * through osconfig.h, so the iOS device build must still select the same TLS
+ * accessors as exlib itself. */
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+#ifndef iPhone
+#define iPhone
+#endif
+#endif
+#endif
+
 namespace exlib {
 
 // Storage for the scheduler pointers.  Writes happen on context switches and
