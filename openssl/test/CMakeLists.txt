@@ -11,3 +11,10 @@ include_directories(
 )
 
 include(../../build_tools/cmake/LibraryTest.cmake)
+
+# Run the smoke test from any working directory: the fixtures live next to
+# this CMakeLists and are compiled in as absolute paths.
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    OPENSSL_TEST_CERT="${CMAKE_CURRENT_SOURCE_DIR}/openssl-test-cert.pem"
+    OPENSSL_TEST_KEY="${CMAKE_CURRENT_SOURCE_DIR}/openssl-test-key.pem"
+)

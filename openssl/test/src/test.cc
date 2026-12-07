@@ -5,6 +5,13 @@
 #include <openssl/x509.h>
 #include <openssl/x509_vfy.h>
 
+#ifndef OPENSSL_TEST_CERT
+#define OPENSSL_TEST_CERT "openssl-test-cert.pem"
+#endif
+#ifndef OPENSSL_TEST_KEY
+#define OPENSSL_TEST_KEY "openssl-test-key.pem"
+#endif
+
 SSL_CTX* create_context()
 {
     const SSL_METHOD* method;
@@ -25,12 +32,17 @@ SSL_CTX* create_context()
 void configure_context(SSL_CTX* ctx)
 {
     /* Set the key and cert */
-    if (SSL_CTX_use_certificate_file(ctx, "cert.pem", SSL_FILETYPE_PEM) <= 0) {
+    if (SSL_CTX_use_certificate_file(ctx, OPENSSL_TEST_CERT, SSL_FILETYPE_PEM) <= 0) {
         ERR_print_errors_fp(stderr);
         exit(EXIT_FAILURE);
     }
 
-    if (SSL_CTX_use_PrivateKey_file(ctx, "key.pem", SSL_FILETYPE_PEM) <= 0) {
+    if (SSL_CTX_use_PrivateKey_file(ctx, OPENSSL_TEST_KEY, SSL_FILETYPE_PEM) <= 0) {
+        ERR_print_errors_fp(stderr);
+        exit(EXIT_FAILURE);
+    }
+
+    if (SSL_CTX_check_private_key(ctx) <= 0) {
         ERR_print_errors_fp(stderr);
         exit(EXIT_FAILURE);
     }
