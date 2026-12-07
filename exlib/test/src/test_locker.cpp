@@ -491,3 +491,436 @@ TEST(exlib_locker, handoff_order_crosses_unit_kinds)
     EXPECT_EQ(lock.count(), 0);
     EXPECT_FALSE(lock.owned());
 }
+
+// ------------------------------------------------- lock-free fast path
+
+namespace {
+
+// A Task_base that is neither a fiber nor an OS thread: fibjs queues an
+// asynchronous socket operation on a Locker with exactly this kind of token
+// (AsyncIO's {recv,send} locks).  The primitive may only queue it and call
+// resume() once, when the ownership is transferred.
+struct TokenWaiter : exlib::Task_base {
+    exlib::atomic resumes;
+
+    virtual void resume()
+    {
+        resumes.inc();
+    }
+};
+
+} // namespace
+
+// unlock() hands the lock to a queued token exactly like it does for a fiber or
+// an OS thread: the token becomes the owner (owned(token) is true) and the
+// recursion count starts at one for it.
+TEST(exlib_locker, external_tokens_are_handed_ownership)
+{
+    exlib::Locker lock;
+    TokenWaiter first;
+    TokenWaiter second;
+
+    lock.lock();
+
+    EXPECT_FALSE(lock.lock(&first));
+    EXPECT_EQ(lock.count(), 1);
+    EXPECT_FALSE(lock.owned(&first));
+    EXPECT_EQ(first.resumes.value(), 0);
+
+    EXPECT_FALSE(lock.lock(&second));
+    EXPECT_EQ(lock.count(), 2);
+
+    lock.unlock(); // handoff to the first token
+
+    EXPECT_EQ(first.resumes.value(), 1);
+    EXPECT_EQ(second.resumes.value(), 0);
+    EXPECT_TRUE(lock.owned(&first));
+    EXPECT_FALSE(lock.owned());
+    EXPECT_EQ(lock.count(), 1);
+
+    // The token owns the lock now: a recursive acquisition takes the fast path
+    // and the extra level is released before the handoff below.
+    EXPECT_TRUE(lock.lock(&first));
+    lock.unlock(&first);
+    EXPECT_TRUE(lock.owned(&first));
+    EXPECT_EQ(lock.count(), 1);
+
+    lock.unlock(&first); // handoff to the second token
+
+    EXPECT_EQ(second.resumes.value(), 1);
+    EXPECT_TRUE(lock.owned(&second));
+    EXPECT_EQ(lock.count(), 0);
+
+    lock.unlock(&second);
+    EXPECT_FALSE(lock.owned(&second));
+    EXPECT_FALSE(lock.owned());
+    EXPECT_EQ(lock.count(), 0);
+}
+
+// The handoff must not happen while the recursive owner still holds a nesting
+// level: the queued fiber stays parked until the last unlock().
+namespace {
+
+// A waiter that takes the lock once and reports both the section entry and the
+// completion.  The tests below keep it static: a failed expectation must not
+// leave a parked unit writing into a dead stack frame.
+struct LockOnceProbe {
+    exlib::Locker* lock;
+    exlib::atomic entered;
+    exlib::atomic done;
+};
+
+static void lock_once_waiter(void* p)
+{
+    LockOnceProbe* probe = (LockOnceProbe*)p;
+
+    probe->lock->lock();
+    probe->entered.inc();
+    probe->lock->unlock();
+    probe->done.inc();
+}
+
+} // namespace
+
+TEST(exlib_locker, recursive_owner_defers_handoff_until_the_last_unlock)
+{
+    exlib::Locker lock;
+    // Static: a failed expectation leaves the fiber parked on a locker whose
+    // storage is gone, and it must not write into a dead stack frame if it
+    // somehow runs later.
+    static LockOnceProbe probe;
+
+    probe.lock = &lock;
+    probe.entered = 0;
+    probe.done = 0;
+
+    lock.lock();
+    lock.lock();
+
+    exlib::Service::CreateFiber(lock_once_waiter, &probe, 128 * 1024,
+        "locker-deep");
+    ASSERT_TRUE(sync_wait_until([&] { return lock.count() == 1; }, 5000));
+
+    lock.unlock();
+    exlib::Fiber::sleep(5);
+
+    EXPECT_TRUE(lock.owned());
+    EXPECT_EQ(probe.entered.value(), 0);
+
+    lock.unlock();
+
+    ASSERT_TRUE(sync_wait_until([&] { return probe.done.value() == 1; }, 10000));
+    EXPECT_EQ(lock.count(), 0);
+}
+
+// Hammer the state word from several native threads at once: the fast path
+// compares-and-swaps the owner, so a lost handoff or a double owner shows up as
+// a short count over a million acquisitions.
+namespace {
+
+static const int kFastThreads = 4;
+static const int kFastRounds = 5000;
+
+struct FastHammerProbe {
+    exlib::Locker* lock;
+    volatile int* counter;
+};
+
+static void fast_hammer(void* p)
+{
+    FastHammerProbe* probe = (FastHammerProbe*)p;
+
+    for (int i = 0; i < kFastRounds; i++) {
+        probe->lock->lock();
+
+        int v = *probe->counter;
+        *probe->counter = v + 1;
+
+        probe->lock->unlock();
+    }
+}
+
+} // namespace
+
+TEST(exlib_locker, fast_path_contention_keeps_the_counter_exact)
+{
+    static FastHammerProbe probes[kFastThreads];
+
+    exlib::Locker lock;
+    volatile int counter = 0;
+    exlib::Thread_base* threads[kFastThreads] = { NULL };
+
+    for (int i = 0; i < kFastThreads; i++) {
+        probes[i].lock = &lock;
+        probes[i].counter = &counter;
+
+        exlib::OSThread::Create(fast_hammer, &probes[i], &threads[i]);
+    }
+
+    for (int i = 0; i < kFastThreads; i++) {
+        threads[i]->join();
+        threads[i]->Unref();
+    }
+
+    EXPECT_EQ(counter, kFastThreads * kFastRounds);
+    EXPECT_EQ(lock.count(), 0);
+    EXPECT_FALSE(lock.owned());
+}
+
+// A thread that acquires and releases in a tight loop must not starve a queued
+// waiter: once a waiter claims the free lock, the fast path refuses newcomers
+// and the handoff goes to the head of the queue.
+namespace {
+
+struct HotLoopProbe {
+    exlib::Locker* lock;
+    exlib::atomic stop;
+    exlib::atomic done;
+};
+
+static void hot_lock_loop(void* p)
+{
+    HotLoopProbe* probe = (HotLoopProbe*)p;
+
+    while (!probe->stop.value()) {
+        probe->lock->lock();
+        probe->lock->unlock();
+    }
+
+    probe->done.inc();
+}
+
+} // namespace
+
+TEST(exlib_locker, a_waiter_is_not_starved_by_a_hot_fast_path_loop)
+{
+    exlib::Locker lock;
+    static HotLoopProbe hot;
+    static LockOnceProbe waiter;
+    exlib::Thread_base* thread = NULL;
+
+    hot.lock = &lock;
+    hot.stop = 0;
+    hot.done = 0;
+    waiter.lock = &lock;
+    waiter.entered = 0;
+    waiter.done = 0;
+
+    exlib::OSThread::Create(hot_lock_loop, &hot, &thread);
+
+    // Let the hammer own the fast path before the fiber queues.
+    exlib::Fiber::sleep(5);
+
+    lock.lock();
+
+    // The hammer keeps trying while the test fiber owns the lock, so it parks
+    // behind the owner.  The fresh fiber queues after it: count two waiters
+    // before releasing, otherwise the predicate below could be satisfied by the
+    // hammer alone before the fiber even started.
+    exlib::Service::CreateFiber(lock_once_waiter, &waiter, 128 * 1024,
+        "locker-starved");
+
+    bool queued = sync_wait_until([&] { return lock.count() == 2; }, 5000);
+
+    lock.unlock();
+
+    // The handoff is immediate and the hammer cannot barge back in front of it.
+    bool woken = sync_wait_until([&] { return waiter.done.value() == 1; }, 5000);
+
+    // Stop the hammer before asserting: a failed expectation must not leave a
+    // thread spinning on a locker whose storage is about to die.
+    hot.stop = 1;
+    thread->join();
+    thread->Unref();
+
+    ASSERT_TRUE(queued) << "the hammer and the fiber never queued behind the owner";
+    EXPECT_TRUE(woken) << "the hot fast-path loop starved the queued waiter";
+    EXPECT_EQ(hot.done.value(), 1);
+    EXPECT_EQ(lock.count(), 0);
+    EXPECT_FALSE(lock.owned());
+}
+
+// ------------------------------------------------- OSThread parking
+
+// A handoff that arrives after the bounded spin window must still work: the
+// waiter parks on the semaphore and the handoff post wakes it.
+TEST(exlib_locker, a_delayed_handoff_parks_and_wakes)
+{
+    exlib::Locker lock;
+    static LockOnceProbe probe;
+    exlib::Thread_base* thread = NULL;
+
+    probe.lock = &lock;
+    probe.entered = 0;
+    probe.done = 0;
+
+    lock.lock();
+
+    exlib::OSThread::Create(lock_once_waiter, &probe, &thread);
+    ASSERT_TRUE(sync_wait_until([&] { return lock.count() == 1; }, 5000));
+
+    // Let the spin window expire: the waiter must be parked when unlocked.
+    exlib::Fiber::sleep(20);
+    EXPECT_EQ(probe.entered.value(), 0);
+
+    lock.unlock();
+
+    ASSERT_TRUE(sync_wait_until([&] { return probe.done.value() == 1; }, 10000));
+
+    thread->join();
+    thread->Unref();
+
+    EXPECT_EQ(lock.count(), 0);
+    EXPECT_FALSE(lock.owned());
+}
+
+namespace {
+
+// A thread that first takes part in a lock handoff and then parks on an Event.
+// If the handoff left an extra permit behind, the Event wait would return
+// immediately instead of blocking.
+struct ReParkProbe {
+    exlib::Locker* lock;
+    exlib::Event* ev;
+    exlib::atomic stage;
+};
+
+static void re_park_helper(void* p)
+{
+    ReParkProbe* probe = (ReParkProbe*)p;
+
+    probe->lock->lock();
+    probe->lock->unlock();
+    probe->stage = 1;
+
+    probe->ev->wait();
+    probe->stage = 2;
+}
+
+} // namespace
+
+TEST(exlib_locker, a_handoff_does_not_leave_a_permit_behind)
+{
+    exlib::Locker lock;
+    exlib::Event ev;
+    static ReParkProbe probe;
+    exlib::Thread_base* thread = NULL;
+
+    probe.lock = &lock;
+    probe.ev = &ev;
+    probe.stage = 0;
+
+    lock.lock();
+
+    exlib::OSThread::Create(re_park_helper, &probe, &thread);
+    ASSERT_TRUE(sync_wait_until([&] { return lock.count() == 1; }, 5000));
+
+    lock.unlock();
+
+    bool acquired = sync_wait_until([&] { return probe.stage.value() == 1; }, 5000);
+
+    // The thread is now parked on the event.  A leaked wakeup would make its
+    // wait() return on the spot and set stage to 2.
+    exlib::Fiber::sleep(30);
+    bool parked = probe.stage.value() == 1;
+
+    // Wake and join before asserting: a failed expectation must not leave the
+    // thread parked on an event that is about to go out of scope.
+    ev.set();
+    bool woke = sync_wait_until([&] { return probe.stage.value() == 2; }, 5000);
+
+    if (acquired)
+        thread->join();
+    thread->Unref();
+
+    ASSERT_TRUE(acquired);
+    EXPECT_TRUE(parked)
+        << "Event::wait() consumed a wakeup left over from the lock handoff";
+    EXPECT_TRUE(woke);
+}
+
+// A lock that was handed to a waiter is owned by it immediately: a newcomer
+// that tries the fast path while the waiter holds it must not get in, and it
+// must not steal the handoff either.
+namespace {
+
+struct BargingProbe {
+    exlib::Locker* lock;
+    exlib::atomic entered;
+    exlib::atomic release;
+    exlib::atomic done;
+};
+
+static void barging_holder(void* p)
+{
+    BargingProbe* probe = (BargingProbe*)p;
+
+    probe->lock->lock();
+    probe->entered.inc();
+
+    sync_wait_until([&] { return probe->release.value() == 1; }, 5000);
+
+    probe->lock->unlock();
+    probe->done.inc();
+}
+
+struct BargingTryProbe {
+    exlib::Locker* lock;
+    bool acquired;
+};
+
+static void barging_try_once(void* p)
+{
+    BargingTryProbe* probe = (BargingTryProbe*)p;
+
+    probe->acquired = probe->lock->trylock();
+    if (probe->acquired)
+        probe->lock->unlock();
+}
+
+} // namespace
+
+TEST(exlib_locker, a_handed_off_lock_is_owned_before_the_waiter_runs)
+{
+    exlib::Locker lock;
+    static BargingProbe probe;
+    BargingTryProbe try_probe;
+
+    probe.lock = &lock;
+    probe.entered = 0;
+    probe.release = 0;
+    probe.done = 0;
+    try_probe.lock = &lock;
+
+    exlib::Thread_base* fiber = NULL;
+
+    lock.lock();
+
+    exlib::Service::CreateFiber(barging_holder, &probe, 128 * 1024,
+        "locker-barge", &fiber);
+    ASSERT_TRUE(sync_wait_until([&] { return lock.count() == 1; }, 5000));
+
+    lock.unlock();
+
+    // The waiter owns the lock even before its fiber got scheduled.
+    EXPECT_TRUE(lock.owned(fiber));
+
+    for (int i = 0; i < 3; i++) {
+        try_probe.acquired = true;
+        sync_run_on_thread(barging_try_once, &try_probe);
+        EXPECT_FALSE(try_probe.acquired);
+    }
+
+    probe.release = 1;
+
+    ASSERT_TRUE(sync_wait_until([&] { return probe.done.value() == 1; }, 10000));
+
+    try_probe.acquired = false;
+    sync_run_on_thread(barging_try_once, &try_probe);
+    EXPECT_TRUE(try_probe.acquired);
+
+    fiber->join();
+    fiber->Unref();
+
+    EXPECT_EQ(lock.count(), 0);
+}

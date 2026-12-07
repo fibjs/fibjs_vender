@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <string>
+#include <atomic>
 #include "ex_assert.h"
 #include "list.h"
 #include "fbTls.h"
@@ -35,6 +36,16 @@ public:
     virtual void suspend(spinlock& lock)
     {
         lock.unlock();
+    }
+
+    // `spin` is a hint from the queuing primitive: the unit is the only waiter
+    // (or the next one to be handed the lock), so the wakeup is expected almost
+    // immediately.  A blocking unit may use it to poll for the wakeup before
+    // parking; fibers have nothing to poll and ignore it.
+    virtual void suspend(spinlock& lock, bool spin)
+    {
+        (void)spin;
+        suspend(lock);
     }
 
     virtual void resume() = 0;
@@ -161,8 +172,6 @@ class Locker {
 public:
     Locker(bool recursive = true)
         : m_recursive(recursive)
-        , m_count(0)
-        , m_locker(0)
     {
     }
 
@@ -184,17 +193,36 @@ public:
     }
 
 private:
-    bool canlock(Task_base* current = NULL)
+    // The owner pointer is aligned, so the low bit is free to tell a releasing
+    // owner that a waiter has queued (or is queueing) and has to be handed the
+    // lock.  unlock() releases the whole word with one compare-exchange, so the
+    // flag and the owner can never be observed out of step.
+    static_assert(alignof(Task_base) >= 2,
+        "the waiter bit needs at least two byte aligned owners");
+
+    static constexpr intptr_t kHasWaiters = 1;
+
+    static Task_base* owner_of(intptr_t state)
     {
-        return !(m_locker && (!m_recursive || current != m_locker));
+        return (Task_base*)(state & ~kHasWaiters);
     }
+
+    bool lock_slow(Task_base* current);
 
 private:
     bool m_recursive;
-    int32_t m_count;
+    // Recursion depth.  Only the owner writes it; a handoff (or a waiter that
+    // acquires the lock after the owner released it) publishes a depth of 1
+    // before the new owner can look at the field.
+    std::atomic<int32_t> m_count { 0 };
+    // Guards m_blocks and the queue/handoff handshake.  Never taken on the
+    // uncontended path.
     spinlock m_lock;
     List<Task_base> m_blocks;
-    Task_base* m_locker;
+    // Owner | kHasWaiters.  Zero means unlocked with an empty waiter list; that
+    // invariant is what lets lock()/trylock() acquire with one compare-exchange
+    // and no spinlock.
+    std::atomic<intptr_t> m_state { 0 };
 };
 
 class autoLocker {
@@ -216,10 +244,7 @@ private:
 
 class Event {
 public:
-    Event()
-    {
-        m_set = false;
-    }
+    Event() = default;
 
 public:
     bool wait(Task_base* current = NULL);
@@ -240,7 +265,10 @@ public:
     }
 
 private:
-    bool m_set;
+    // The latch itself is atomic so wait()/isSet()/reset() take the lock-free
+    // path; the spinlock only serializes the waiter list (set/pulse/wait's
+    // parking decision).  m_set is true only while the list is empty.
+    std::atomic<bool> m_set { false };
     spinlock m_lock;
     List<Task_base> m_blocks;
 };
@@ -304,7 +332,10 @@ public:
     }
 
 private:
-    int32_t m_count;
+    // Permits are consumed with a compare-exchange on the lock-free path, so
+    // the counter must be atomic.  Every mutation that decides between "hand
+    // the permit to a waiter" and "store it" still happens under m_lock.
+    std::atomic<int32_t> m_count;
     spinlock m_lock;
     List<Task_base> m_blocks;
 };
@@ -349,9 +380,12 @@ private:
     // spinlock would block the whole service thread until the suspended holder
     // runs again.
     Locker m_mtxUnblockLock;
-    int32_t m_nWaitersGone = 0;
-    int32_t m_nWaitersBlocked = 0;
-    int32_t m_nWaitersToUnblock = 0;
+    // Atomic because notify() checks the blocked count without the unblock lock
+    // as a hint that there is nothing to wake; the counts themselves keep the
+    // original lock discipline for their updates.
+    std::atomic<int32_t> m_nWaitersGone { 0 };
+    std::atomic<int32_t> m_nWaitersBlocked { 0 };
+    std::atomic<int32_t> m_nWaitersToUnblock { 0 };
 };
 
 template <class T>

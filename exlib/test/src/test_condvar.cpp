@@ -668,3 +668,108 @@ TEST(exlib_condvar, timed_wait_expires_on_a_native_thread)
     state.lock.unlock();
     EXPECT_EQ(state.cv.count(), 0);
 }
+
+namespace {
+
+// notify_all() is the other branch of the bookkeeping: it adds every blocked
+// waiter to m_nWaitersToUnblock at once.  Timed-out waiters have to be
+// reconciled exactly like they are for notify_one().
+struct NotifyAllProbe {
+    exlib::CondVar* cv;
+    exlib::atomic* issued;
+    exlib::atomic* done;
+    int rounds;
+};
+
+static void notify_all_racer(void* p)
+{
+    NotifyAllProbe* probe = (NotifyAllProbe*)p;
+
+    for (int i = 0; i < probe->rounds; i++) {
+        probe->cv->notify_all();
+        probe->issued->inc();
+        exlib::Fiber::sleep(0);
+    }
+
+    probe->done->inc();
+}
+
+} // namespace
+
+TEST(exlib_condvar, notify_all_races_expiring_waiters)
+{
+    CvState state;
+    exlib::atomic signaled;
+    exlib::atomic timedout;
+    exlib::atomic done;
+
+    exlib::atomic issued;
+    exlib::atomic notifier_done;
+
+    const int kWaiters = 4;
+
+    // race_cv_waiter() times out after 1 ms on every round, so the notifier
+    // races the deadline on all kRaceRounds rounds of every waiter.
+    for (int i = 0; i < kWaiters; i++) {
+        s_race_cv[i].lock = &state.lock;
+        s_race_cv[i].cv = &state.cv;
+        s_race_cv[i].signaled = &signaled;
+        s_race_cv[i].timedout = &timedout;
+        s_race_cv[i].done = &done;
+
+        exlib::Service::CreateFiber(race_cv_waiter, &s_race_cv[i], 128 * 1024,
+            "cv-all-waiter");
+    }
+
+    NotifyAllProbe notifier = { &state.cv, &issued, &notifier_done, 60 };
+    exlib::Service::CreateFiber(notify_all_racer, &notifier, 128 * 1024,
+        "cv-all-notifier");
+
+    ASSERT_TRUE(sync_wait_until([&] { return done.value() == kWaiters; }, 30000));
+    ASSERT_TRUE(sync_wait_until([&] { return notifier_done.value() == 1; }, 30000));
+
+    EXPECT_EQ(signaled.value() + timedout.value(), kWaiters * kRaceRounds);
+    // Every wakeup has to be accounted for by a notify_all() that crossed a
+    // waiter: no waiter may invent a signal.
+    EXPECT_LE(signaled.value(), issued.value() * kWaiters);
+    EXPECT_EQ(state.cv.count(), 0);
+
+    // No stale permits: a fresh wait with nobody signalling must expire.
+    state.lock.lock();
+    EXPECT_FALSE(state.cv.wait(state.lock, 20));
+    EXPECT_TRUE(state.lock.owned());
+    state.lock.unlock();
+}
+
+// notify() short-circuits to a plain atomic load when no waiter is registered.
+// A burst of such calls must not leave a signal behind for a later waiter.
+TEST(exlib_condvar, idle_notify_burst_leaves_no_signal)
+{
+    CvState state;
+
+    for (int i = 0; i < 1000; i++) {
+        state.cv.notify_one();
+        state.cv.notify_all();
+    }
+
+    exlib::atomic done;
+    exlib::atomic signaled;
+    exlib::atomic timedout;
+    exlib::atomic owned;
+
+    reset_waiter(&s_waiters[0], &state, 20);
+    s_waiters[0].done = &done;
+    s_waiters[0].signaled = &signaled;
+    s_waiters[0].timedout = &timedout;
+    s_waiters[0].owned = &owned;
+
+    exlib::Service::CreateFiber(cv_waiter, &s_waiters[0], 128 * 1024,
+        "cv-idle-burst");
+
+    ASSERT_TRUE(sync_wait_until([&] { return done.value() == 1; }, 10000));
+
+    EXPECT_EQ(signaled.value(), 0);
+    EXPECT_EQ(timedout.value(), 1);
+    EXPECT_EQ(owned.value(), 1);
+    EXPECT_EQ(state.cv.count(), 0);
+}

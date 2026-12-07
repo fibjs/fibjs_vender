@@ -19,6 +19,8 @@
 
 #include "exlib/include/service.h"
 
+#include <thread>
+
 namespace {
 
 // ------------------------------------------------------------ reader overlap
@@ -439,6 +441,39 @@ static void rw_reader_thread(void* p)
 
 } // namespace
 
+// A queued writer owns m_writer while it waits for the last reader, so both try
+// variants have to report "locked" even though no write section is running yet.
+TEST(exlib_rwlocker, try_variants_see_the_queued_writer)
+{
+    exlib::RWLocker rw;
+    RwTryProbe probe;
+    EnterProbe writer;
+
+    probe.rw = &rw;
+    reset_enter(&writer, &rw, true);
+
+    rw.rdlock();
+
+    exlib::Service::CreateFiber(enter_fiber, &writer, 128 * 1024,
+        "rwlock-queued-try");
+
+    // The writer takes m_writer and parks on m_ready behind this reader.
+    exlib::Fiber::sleep(kHoldMs);
+    show_state(&probe, false, false);
+
+    rw.rdunlock();
+
+    ASSERT_TRUE(sync_wait_until([&] { return writer.entered.value() == 1; }, 10000));
+
+    // Inside the write section neither side may enter.
+    show_state(&probe, false, false);
+
+    ASSERT_TRUE(sync_wait_until([&] { return writer.done.value() == 1; }, 10000));
+
+    // The write side is free again.
+    show_state(&probe, true, true);
+}
+
 // Readers are counted, not owned, so a native thread and a fiber can read at the
 // same time; the writer side is a Locker and has to wait for both.
 TEST(exlib_rwlocker, reader_on_a_native_thread_blocks_a_fiber_writer)
@@ -476,4 +511,118 @@ TEST(exlib_rwlocker, reader_on_a_native_thread_blocks_a_fiber_writer)
 
     EXPECT_TRUE(rw.tryrdlock());
     rw.rdunlock();
+}
+
+namespace {
+
+// Readers are cooperative on fibers and parallel on native threads; a writer
+// has to exclude both kinds at once.  a/b are only consistent under the write
+// lock, so any overlap is a violation.
+struct MixedRwState {
+    exlib::RWLocker rw;
+    volatile int a;
+    volatile int b;
+    exlib::atomic writes;
+    exlib::atomic violations;
+    exlib::atomic done;
+};
+
+static MixedRwState s_mixed_rw;
+
+static const int kMixedRwRounds = 60;
+// Thread-backed workers; the matching fiber worker is created next to each of
+// them, so the expected worker count is twice this.
+static const int kMixedRwReaders = 1;
+static const int kMixedRwWriters = 1;
+static const int kMixedRwUnits = 2 * (kMixedRwReaders + kMixedRwWriters);
+
+static void mixed_rw_yield()
+{
+    // OSThread::current() is the service thread for a fiber, so compare it
+    // with the execution unit instead of testing it for NULL.
+    exlib::Thread_base* unit = exlib::Thread_base::current();
+
+    if (unit != NULL && exlib::OSThread::current() == unit)
+        std::this_thread::yield();
+    else
+        exlib::Fiber::sleep(0);
+}
+
+static void mixed_rw_reader(void* p)
+{
+    for (int i = 0; i < kMixedRwRounds; i++) {
+        s_mixed_rw.rw.rdlock();
+
+        int x = s_mixed_rw.a;
+        mixed_rw_yield();
+        int y = s_mixed_rw.b;
+
+        if (x != y)
+            s_mixed_rw.violations.inc();
+
+        s_mixed_rw.rw.rdunlock();
+    }
+
+    s_mixed_rw.done.inc();
+}
+
+static void mixed_rw_writer(void* p)
+{
+    for (int i = 0; i < kMixedRwRounds; i++) {
+        int value = (int)s_mixed_rw.writes.inc();
+
+        s_mixed_rw.rw.wrlock();
+        s_mixed_rw.a = value;
+        mixed_rw_yield();
+        s_mixed_rw.b = value;
+        s_mixed_rw.rw.wrunlock();
+    }
+
+    s_mixed_rw.done.inc();
+}
+
+} // namespace
+
+TEST(exlib_rwlocker, mixed_units_keep_the_writer_invariant)
+{
+    exlib::Thread_base* readers[kMixedRwReaders] = { NULL };
+    exlib::Thread_base* writers[kMixedRwWriters] = { NULL };
+
+    s_mixed_rw.a = 0;
+    s_mixed_rw.b = 0;
+    s_mixed_rw.writes = 0;
+    s_mixed_rw.violations = 0;
+    s_mixed_rw.done = 0;
+
+    // One reader and the writer run on native threads, the other reader and
+    // writer run on fibers: both unit kinds have to take part in the same
+    // reader counter and writer handoff.
+    exlib::OSThread::Create(mixed_rw_reader, NULL, &readers[0]);
+    exlib::Service::CreateFiber(mixed_rw_reader, NULL, 128 * 1024, "rw-mixed-f");
+
+    exlib::OSThread::Create(mixed_rw_writer, NULL, &writers[0]);
+    exlib::Service::CreateFiber(mixed_rw_writer, NULL, 128 * 1024, "rw-mixed-w");
+
+    ASSERT_TRUE(sync_wait_until([&] {
+        return s_mixed_rw.done.value() == kMixedRwUnits;
+    },
+        30000))
+        << "a reader or writer made no progress (writer starvation or a lost "
+           "handoff)";
+
+    for (int i = 0; i < kMixedRwReaders; i++) {
+        readers[i]->join();
+        readers[i]->Unref();
+    }
+
+    for (int i = 0; i < kMixedRwWriters; i++) {
+        writers[i]->join();
+        writers[i]->Unref();
+    }
+
+    EXPECT_EQ(s_mixed_rw.violations.value(), 0);
+    EXPECT_EQ(s_mixed_rw.a, s_mixed_rw.b);
+
+    EXPECT_TRUE(s_mixed_rw.rw.trywrlock());
+    s_mixed_rw.rw.wrunlock();
 }

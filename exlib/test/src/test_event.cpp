@@ -214,3 +214,81 @@ TEST(exlib_event, wakes_a_native_thread)
     EXPECT_TRUE(ev.isSet());
     EXPECT_EQ(ev.count(), 0);
 }
+
+namespace {
+
+struct EventSetProbe {
+    exlib::Event* ev;
+};
+
+static void set_event_from_thread(void* p)
+{
+    ((EventSetProbe*)p)->ev->set();
+}
+
+} // namespace
+
+// set() from a native thread while a fiber is parked on the event: the resume
+// has to cross the service boundary (the fiber is posted, not run inline on the
+// setting thread).
+TEST(exlib_event, set_from_a_native_thread_wakes_a_fiber)
+{
+    exlib::Event ev;
+    exlib::atomic done;
+    exlib::atomic blocked;
+
+    s_waiters[0].ev = &ev;
+    s_waiters[0].done = &done;
+    s_waiters[0].blocked = &blocked;
+
+    exlib::Service::CreateFiber(event_waiter, &s_waiters[0], 128 * 1024,
+        "event-thread-set");
+
+    ASSERT_TRUE(sync_wait_until([&] { return ev.count() == 1; }, 5000));
+    EXPECT_EQ(done.value(), 0);
+
+    EventSetProbe probe = { &ev };
+    sync_run_on_thread(set_event_from_thread, &probe);
+
+    ASSERT_TRUE(sync_wait_until([&] { return done.value() == 1; }, 10000));
+    EXPECT_EQ(blocked.value(), 1);
+    EXPECT_TRUE(ev.isSet());
+    EXPECT_EQ(ev.count(), 0);
+}
+
+// The latch is a plain atomic store on the already-set fast path, so several
+// threads calling set() concurrently must still wake the waiter exactly once.
+TEST(exlib_event, concurrent_setters_wake_a_waiter_once)
+{
+    exlib::Event ev;
+    exlib::atomic done;
+    exlib::atomic blocked;
+    exlib::Thread_base* threads[4] = { NULL, NULL, NULL, NULL };
+
+    s_waiters[0].ev = &ev;
+    s_waiters[0].done = &done;
+    s_waiters[0].blocked = &blocked;
+
+    exlib::Service::CreateFiber(event_waiter, &s_waiters[0], 128 * 1024,
+        "event-set-race");
+
+    ASSERT_TRUE(sync_wait_until([&] { return ev.count() == 1; }, 5000));
+
+    EventSetProbe probe = { &ev };
+
+    for (int i = 0; i < 4; i++)
+        exlib::OSThread::Create(set_event_from_thread, &probe, &threads[i]);
+
+    for (int i = 0; i < 4; i++) {
+        threads[i]->join();
+        threads[i]->Unref();
+    }
+
+    ASSERT_TRUE(sync_wait_until([&] { return done.value() == 1; }, 10000));
+
+    exlib::Fiber::sleep(20);
+    EXPECT_EQ(done.value(), 1);
+    EXPECT_EQ(blocked.value(), 1);
+    EXPECT_TRUE(ev.isSet());
+    EXPECT_EQ(ev.count(), 0);
+}

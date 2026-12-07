@@ -82,6 +82,92 @@ TEST(exlib_semaphore, post_stores_permits_while_idle)
     EXPECT_FALSE(sem.trywait());
 }
 
+// A negative count used to spin forever inside post() (cnt-- never reaches
+// zero from a negative value) while holding the internal spinlock.
+TEST(exlib_semaphore, negative_post_is_a_noop)
+{
+    exlib::Semaphore sem;
+
+    sem.post(-1);
+    sem.post(-100);
+    EXPECT_EQ(sem.count(), 0);
+    EXPECT_FALSE(sem.trywait());
+
+    // The semaphore is still usable afterwards.
+    sem.post();
+    EXPECT_TRUE(sem.trywait());
+    EXPECT_FALSE(sem.trywait());
+}
+
+// trywait() consumes a stored permit with a lock-free compare-exchange while
+// post() adds permits under the waiter-list spinlock.  Some threads block in
+// wait(ms) instead, so the slow path's re-check under the lock races the same
+// consumers.  Four native threads draining one semaphore must never share a
+// permit, and no permit may be lost between the two paths.
+namespace {
+
+struct TryConsumeProbe {
+    exlib::Semaphore* sem;
+    exlib::atomic* got;
+    exlib::atomic* done;
+    bool timed;
+};
+
+static void try_consume_all(void* p)
+{
+    TryConsumeProbe* probe = (TryConsumeProbe*)p;
+
+    for (;;) {
+        bool got = probe->timed ? probe->sem->wait(5) : probe->sem->trywait();
+
+        if (got) {
+            probe->got->inc();
+            continue;
+        }
+
+        if (probe->done->value())
+            return;
+    }
+}
+
+} // namespace
+
+TEST(exlib_semaphore, racing_trywait_consumes_each_permit_once)
+{
+    const int kPermits = 2000;
+    const int kThreads = 4;
+
+    exlib::Semaphore sem;
+    exlib::atomic got;
+    exlib::atomic done;
+    static TryConsumeProbe probes[kThreads];
+    exlib::Thread_base* threads[kThreads] = { NULL };
+
+    for (int i = 0; i < kThreads; i++) {
+        probes[i].sem = &sem;
+        probes[i].got = &got;
+        probes[i].done = &done;
+        probes[i].timed = (i % 2) != 0;
+
+        exlib::OSThread::Create(try_consume_all, &probes[i], &threads[i]);
+    }
+
+    // One permit at a time: every post() races the lock-free consumers.
+    for (int i = 0; i < kPermits; i++)
+        sem.post();
+
+    done = 1;
+
+    for (int i = 0; i < kThreads; i++) {
+        threads[i]->join();
+        threads[i]->Unref();
+    }
+
+    EXPECT_EQ(got.value(), kPermits);
+    EXPECT_EQ(sem.count(), 0);
+    EXPECT_FALSE(sem.trywait());
+}
+
 TEST(exlib_semaphore, wait_zero_is_trywait)
 {
     exlib::Semaphore sem;

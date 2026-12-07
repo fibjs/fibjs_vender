@@ -22,6 +22,13 @@
 
 namespace exlib {
 
+// How long suspend(spinlock&) spins for the handoff before parking when the
+// caller marked the wakeup as imminent.  The loop body is one pause hint plus
+// an acquire load; a few thousand iterations cover the short critical sections
+// these primitives guard without burning meaningful CPU when the holder was
+// descheduled.
+static const int32_t kParkSpin = 2000;
+
 #ifdef iPhone
 class OSTls {
 public:
@@ -119,17 +126,44 @@ void* OSThread::Entry(void* arg)
 void OSThread::suspend()
 {
     m_sem.Wait();
+    m_wakeup.store(0, std::memory_order_relaxed);
+}
+
+// The owner's unlock posts the semaphore from another thread.  Parking
+// immediately enters the kernel and deschedules this thread, which costs
+// microseconds even when the handoff is only a few hundred nanoseconds away.
+//
+// When the caller says this unit is the next one to run, poll the wakeup flag
+// first.  resume() posts *before* it publishes the flag, so a flag that is seen
+// is a permit that is already there: the semaphore wait below then takes its
+// user space fast path without blocking.  The flag is only an optimisation; a
+// missed one just falls through to the normal blocking wait.
+void OSThread::suspend(spinlock& lock, bool spin)
+{
+    lock.unlock();
+
+    if (spin) {
+        for (int32_t i = 0; i < kParkSpin; i++) {
+            if (m_wakeup.load(std::memory_order_acquire))
+                break;
+
+            cpu_pause();
+        }
+    }
+
+    m_sem.Wait();
+    m_wakeup.store(0, std::memory_order_relaxed);
 }
 
 void OSThread::suspend(spinlock& lock)
 {
-    lock.unlock();
-    suspend();
+    suspend(lock, false);
 }
 
 void OSThread::resume()
 {
     m_sem.Post();
+    m_wakeup.store(1, std::memory_order_release);
 }
 
 void OSThread::yield()

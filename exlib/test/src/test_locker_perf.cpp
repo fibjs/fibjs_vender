@@ -193,6 +193,18 @@ TEST(exlib_lock_perf, uncontended_read_lock)
         return (size_t)1;
     });
 
+    bench("exlib::RWLocker::wrlock", [&] {
+        rw.wrlock();
+        rw.wrunlock();
+        return (size_t)1;
+    });
+
+    bench("exlib::RWLocker::tryrdlock", [&] {
+        size_t r = (size_t)rw.tryrdlock();
+        rw.rdunlock();
+        return r;
+    });
+
     bench("std::shared_mutex (shared)", [&] {
         std_rw.lock_shared();
         std_rw.unlock_shared();
@@ -209,6 +221,11 @@ TEST(exlib_lock_perf, uncontended_semaphore)
     bench("exlib::Semaphore post+trywait", [&] {
         sem.post();
         return (size_t)sem.trywait();
+    });
+
+    bench("exlib::Semaphore post+wait", [&] {
+        sem.post();
+        return (size_t)sem.wait();
     });
 
     exlib::CondVar cv;
@@ -485,4 +502,188 @@ TEST(exlib_lock_perf, timer_cancel_scaling)
 
     std::printf("[lock perf] cancel with 16 armed timers  : %.0f ns/wakeup\n", few);
     std::printf("[lock perf] cancel with ~1040 armed timers: %.0f ns/wakeup\n", many);
+}
+
+// The optimized uncontended path: a plain compare-exchange for the owner and a
+// compare-exchange for the release; recursion is a fetch-add on the depth.
+TEST(exlib_lock_perf, locker_fast_path_variants)
+{
+    exlib::Locker locker;
+    exlib::Locker non_recursive(false);
+
+    std::printf("[lock perf] Locker fast path variants\n");
+
+    bench("Locker lock/unlock", [&] {
+        locker.lock();
+        locker.unlock();
+        return (size_t)1;
+    });
+
+    bench("Locker trylock+unlock", [&] {
+        size_t r = (size_t)locker.trylock();
+        locker.unlock();
+        return r;
+    });
+
+    bench("Locker recursive x2", [&] {
+        locker.lock();
+        locker.lock();
+        locker.unlock();
+        locker.unlock();
+        return (size_t)1;
+    });
+
+    bench("Locker non-recursive", [&] {
+        non_recursive.lock();
+        non_recursive.unlock();
+        return (size_t)1;
+    });
+
+    bench("Locker owned()", [&] {
+        return (size_t)locker.owned();
+    });
+}
+
+namespace {
+
+static const int kThreadPingPongRounds = 2000;
+
+struct ThreadPingPong {
+    exlib::Semaphore a;
+    exlib::Semaphore b;
+    exlib::atomic done;
+};
+
+struct ThreadPingPongArg {
+    ThreadPingPong* pp;
+    exlib::Semaphore* mine;
+    exlib::Semaphore* theirs;
+};
+
+static ThreadPingPongArg s_thread_pp[2];
+
+static void thread_sem_ping_pong(void* p)
+{
+    ThreadPingPongArg* arg = (ThreadPingPongArg*)p;
+
+    for (int i = 0; i < kThreadPingPongRounds; i++) {
+        arg->mine->wait();
+        arg->theirs->post();
+    }
+
+    arg->pp->done.inc();
+}
+
+} // namespace
+
+// A pure suspend/resume round trip between two native threads: every handoff is
+// a semaphore post + semaphore wait, i.e. the blocking cost the lock primitives
+// pay for an OSThread waiter.
+TEST(exlib_lock_perf, thread_semaphore_ping_pong)
+{
+    static ThreadPingPong pp;
+    exlib::Thread_base* threads[2] = { NULL, NULL };
+
+    // The state is static so a failed run cannot leave the threads writing into
+    // a dead stack frame; reset it for a repeated run in the same process.
+    pp.done = 0;
+    pp.a.trywait();
+    pp.b.trywait();
+
+    s_thread_pp[0].pp = &pp;
+    s_thread_pp[0].mine = &pp.a;
+    s_thread_pp[0].theirs = &pp.b;
+    s_thread_pp[1].pp = &pp;
+    s_thread_pp[1].mine = &pp.b;
+    s_thread_pp[1].theirs = &pp.a;
+
+    int64_t start = (int64_t)exlib::_hrtime();
+
+    exlib::OSThread::Create(thread_sem_ping_pong, &s_thread_pp[0], &threads[0]);
+    exlib::OSThread::Create(thread_sem_ping_pong, &s_thread_pp[1], &threads[1]);
+
+    pp.a.post(); // kick off
+
+    ASSERT_TRUE(sync_wait_until([&] { return pp.done.value() == 2; }, 60000));
+
+    int64_t elapsed = (int64_t)exlib::_hrtime() - start;
+
+    for (int i = 0; i < 2; i++) {
+        threads[i]->join();
+        threads[i]->Unref();
+    }
+
+    // The chain ends with one stored permit; drain both so it cannot leak into
+    // another benchmark.
+    pp.a.trywait();
+    pp.b.trywait();
+
+    std::printf("[lock perf] OSThread semaphore ping-pong: %.0f ns/handoff\n",
+        (double)elapsed / (double)(kThreadPingPongRounds * 2));
+}
+
+namespace {
+
+static const int kContendedMaxThreads = 8;
+
+struct ContendedProbe {
+    exlib::Locker* lock;
+    volatile int* counter;
+    int rounds;
+};
+
+static ContendedProbe s_contended_probes[kContendedMaxThreads];
+
+static void contended_lock_loop(void* p)
+{
+    ContendedProbe* probe = (ContendedProbe*)p;
+
+    for (int i = 0; i < probe->rounds; i++) {
+        probe->lock->lock();
+        *probe->counter = *probe->counter + 1;
+        probe->lock->unlock();
+    }
+}
+
+static void run_contended_locker(int thread_count, int rounds, const char* label)
+{
+    exlib::Locker lock;
+    volatile int counter = 0;
+    exlib::Thread_base* threads[kContendedMaxThreads] = { NULL };
+
+    for (int i = 0; i < thread_count; i++) {
+        s_contended_probes[i].lock = &lock;
+        s_contended_probes[i].counter = &counter;
+        s_contended_probes[i].rounds = rounds;
+    }
+
+    int64_t start = (int64_t)exlib::_hrtime();
+
+    for (int i = 0; i < thread_count; i++)
+        exlib::OSThread::Create(contended_lock_loop, &s_contended_probes[i],
+            &threads[i]);
+
+    for (int i = 0; i < thread_count; i++) {
+        threads[i]->join();
+        threads[i]->Unref();
+    }
+
+    int64_t elapsed = (int64_t)exlib::_hrtime() - start;
+
+    ASSERT_EQ(counter, thread_count * rounds);
+
+    std::printf("[lock perf] %s: %.1f ns/acq\n", label,
+        (double)elapsed / (double)(thread_count * rounds));
+}
+
+} // namespace
+
+// Contended Locker handoff between native threads: the head waiter may spin
+// briefly for the handoff before parking (see OSThread::suspend), and the
+// queued ones park and are resumed by the owner's unlock.  This is the metric
+// the spin-before-park change has to move.
+TEST(exlib_lock_perf, contended_locker_threads)
+{
+    run_contended_locker(2, 20000, "OSThread contended Locker (2 threads)");
+    run_contended_locker(4, 10000, "OSThread contended Locker (4 threads)");
 }

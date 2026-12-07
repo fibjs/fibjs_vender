@@ -12,8 +12,13 @@ namespace exlib {
 
 bool Event::wait(Task_base* current)
 {
+    // A latched event never blocks, so the common path does not touch the
+    // waiter-list lock at all.
+    if (m_set.load(std::memory_order_acquire))
+        return true;
+
     m_lock.lock();
-    if (!m_set) {
+    if (!m_set.load(std::memory_order_relaxed)) {
         if (!current)
             current = Thread_base::current();
         ex_assert(current != 0);
@@ -43,10 +48,15 @@ void Event::pulse()
 
 void Event::set()
 {
+    // m_set is true only while the waiter list is empty (set() drains it under
+    // the lock), so re-latching is just a store.
+    if (m_set.load(std::memory_order_relaxed))
+        return;
+
     List<Task_base> blocks;
 
     m_lock.lock();
-    m_set = true;
+    m_set.store(true, std::memory_order_release);
     m_blocks.getList(blocks);
     m_lock.unlock();
 
@@ -57,17 +67,11 @@ void Event::set()
 
 void Event::reset()
 {
-    m_lock.lock();
-    m_set = false;
-    m_lock.unlock();
+    m_set.store(false, std::memory_order_release);
 }
 
 bool Event::isSet()
 {
-    m_lock.lock();
-    bool r = m_set;
-    m_lock.unlock();
-
-    return r;
+    return m_set.load(std::memory_order_acquire);
 }
 }

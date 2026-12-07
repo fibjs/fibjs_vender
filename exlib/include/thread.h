@@ -173,6 +173,7 @@ public:
 public:
     virtual void suspend();
     virtual void suspend(spinlock& lock);
+    virtual void suspend(spinlock& lock, bool spin);
     virtual void resume();
 
     virtual void join();
@@ -243,6 +244,10 @@ public:
 #else
     pthread_t thread_;
 #endif
+    // Set right after the semaphore post in resume(): a waiter that sees the
+    // flag is guaranteed that a permit is available, so it can take the
+    // semaphore's user space fast path instead of parking in the kernel.
+    std::atomic<int32_t> m_wakeup { 0 };
     OSSemaphore m_sem;
 };
 
