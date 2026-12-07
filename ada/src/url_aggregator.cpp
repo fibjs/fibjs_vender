@@ -1,15 +1,43 @@
-#include "ada.h"
 #include "ada/checkers-inl.h"
 #include "ada/helpers.h"
 #include "ada/implementation.h"
 #include "ada/scheme.h"
+#include "ada/serializers.h"
 #include "ada/unicode-inl.h"
 #include "ada/url_components.h"
+#include "ada/url_components-inl.h"
 #include "ada/url_aggregator.h"
 #include "ada/url_aggregator-inl.h"
+#include "ada/url_ip-inl.h"
 
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <iterator>
+#include <optional>
+#include <ranges>
 #include <string>
 #include <string_view>
+#include <utility>
+
+namespace {
+
+ada_really_inline void apply_shifted_non_scheme_offsets(
+    ada::url_components& components, uint32_t new_difference) {
+  components.username_end += new_difference;
+  components.host_start += new_difference;
+  components.host_end += new_difference;
+  components.pathname_start += new_difference;
+  if (components.search_start != ada::url_components::omitted) {
+    components.search_start += new_difference;
+  }
+  if (components.hash_start != ada::url_components::omitted) {
+    components.hash_start += new_difference;
+  }
+}
+
+}  // namespace
 
 namespace ada {
 template <bool has_state_override>
@@ -21,13 +49,13 @@ template <bool has_state_override>
   std::string_view input{input_with_colon};
   input.remove_suffix(1);
   auto parsed_type = ada::scheme::get_scheme_type(input);
-  bool is_input_special = (parsed_type != ada::scheme::NOT_SPECIAL);
+  const bool is_input_special = (parsed_type != ada::scheme::NOT_SPECIAL);
   /**
    * In the common case, we will immediately recognize a special scheme (e.g.,
    *http, https), in which case, we can go really fast.
    **/
   if (is_input_special) {  // fast path!!!
-    if (has_state_override) {
+    if constexpr (has_state_override) {
       // If url's scheme is not a special scheme and buffer is a special scheme,
       // then return.
       if (is_special() != is_input_special) {
@@ -52,14 +80,16 @@ template <bool has_state_override>
     type = parsed_type;
     set_scheme_from_view_with_colon(input_with_colon);
 
-    if (has_state_override) {
+    if constexpr (has_state_override) {
       // This is uncommon.
       uint16_t urls_scheme_port = get_special_port();
 
-      // If url's port is url's scheme's default port, then set url's port to
-      // null.
-      if (components.port == urls_scheme_port) {
-        clear_port();
+      if (urls_scheme_port) {
+        // If url's port is url's scheme's default port, then set url's port to
+        // null.
+        if (components.port == urls_scheme_port) {
+          clear_port();
+        }
       }
     }
   } else {  // slow path
@@ -69,39 +99,46 @@ template <bool has_state_override>
     // need to check the return value.
     unicode::to_lower_ascii(_buffer.data(), _buffer.size());
 
-    if (has_state_override) {
+    if constexpr (has_state_override) {
+      // The state-override validation errors below ("return" in the WHATWG URL
+      // parser) leave the URL unchanged. The setter contract is
+      // "true on success, false if the scheme is invalid" -- the fast path
+      // above already returns false here, so the slow path must agree.
+
       // If url's scheme is a special scheme and buffer is not a special scheme,
       // then return. If url's scheme is not a special scheme and buffer is a
       // special scheme, then return.
       if (is_special() != ada::scheme::is_special(_buffer)) {
-        return true;
+        return false;
       }
 
       // If url includes credentials or has a non-null port, and buffer is
       // "file", then return.
       if ((has_credentials() || components.port != url_components::omitted) &&
           _buffer == "file") {
-        return true;
+        return false;
       }
 
       // If url's scheme is "file" and its host is an empty host, then return.
       // An empty host is the empty string.
       if (type == ada::scheme::type::FILE &&
           components.host_start == components.host_end) {
-        return true;
+        return false;
       }
     }
 
     set_scheme(_buffer);
 
-    if (has_state_override) {
+    if constexpr (has_state_override) {
       // This is uncommon.
       uint16_t urls_scheme_port = get_special_port();
 
-      // If url's port is url's scheme's default port, then set url's port to
-      // null.
-      if (components.port == urls_scheme_port) {
-        clear_port();
+      if (urls_scheme_port) {
+        // If url's port is url's scheme's default port, then set url's port to
+        // null.
+        if (components.port == urls_scheme_port) {
+          clear_port();
+        }
       }
     }
   }
@@ -109,12 +146,13 @@ template <bool has_state_override>
   return true;
 }
 
-inline void url_aggregator::copy_scheme(const url_aggregator& u) noexcept {
+inline void url_aggregator::copy_scheme(const url_aggregator& u) {
   ada_log("url_aggregator::copy_scheme ", u.buffer);
   ADA_ASSERT_TRUE(validate());
   // next line could overflow but unsigned arithmetic has well-defined
   // overflows.
   uint32_t new_difference = u.components.protocol_end - components.protocol_end;
+
   type = u.type;
   buffer.erase(0, components.protocol_end);
   buffer.insert(0, u.get_protocol());
@@ -125,22 +163,12 @@ inline void url_aggregator::copy_scheme(const url_aggregator& u) noexcept {
     return;
   }
 
-  // Update the rest of the components.
-  components.username_end += new_difference;
-  components.host_start += new_difference;
-  components.host_end += new_difference;
-  components.pathname_start += new_difference;
-  if (components.search_start != url_components::omitted) {
-    components.search_start += new_difference;
-  }
-  if (components.hash_start != url_components::omitted) {
-    components.hash_start += new_difference;
-  }
+  apply_shifted_non_scheme_offsets(components, new_difference);
   ADA_ASSERT_TRUE(validate());
 }
 
 inline void url_aggregator::set_scheme_from_view_with_colon(
-    std::string_view new_scheme_with_colon) noexcept {
+    std::string_view new_scheme_with_colon) {
   ada_log("url_aggregator::set_scheme_from_view_with_colon ",
           new_scheme_with_colon);
   ADA_ASSERT_TRUE(validate());
@@ -159,21 +187,11 @@ inline void url_aggregator::set_scheme_from_view_with_colon(
   }
   components.protocol_end += new_difference;
 
-  // Update the rest of the components.
-  components.username_end += new_difference;
-  components.host_start += new_difference;
-  components.host_end += new_difference;
-  components.pathname_start += new_difference;
-  if (components.search_start != url_components::omitted) {
-    components.search_start += new_difference;
-  }
-  if (components.hash_start != url_components::omitted) {
-    components.hash_start += new_difference;
-  }
+  apply_shifted_non_scheme_offsets(components, new_difference);
   ADA_ASSERT_TRUE(validate());
 }
 
-inline void url_aggregator::set_scheme(std::string_view new_scheme) noexcept {
+inline void url_aggregator::set_scheme(std::string_view new_scheme) {
   ada_log("url_aggregator::set_scheme ", new_scheme);
   ADA_ASSERT_TRUE(validate());
   ADA_ASSERT_TRUE(new_scheme.empty() || new_scheme.back() != ':');
@@ -191,18 +209,15 @@ inline void url_aggregator::set_scheme(std::string_view new_scheme) noexcept {
   }
   components.protocol_end = uint32_t(new_scheme.size() + 1);
 
-  // Update the rest of the components.
-  components.username_end += new_difference;
-  components.host_start += new_difference;
-  components.host_end += new_difference;
-  components.pathname_start += new_difference;
-  if (components.search_start != url_components::omitted) {
-    components.search_start += new_difference;
-  }
-  if (components.hash_start != url_components::omitted) {
-    components.hash_start += new_difference;
-  }
+  apply_shifted_non_scheme_offsets(components, new_difference);
   ADA_ASSERT_TRUE(validate());
+}
+
+bool url_aggregator::needs_rollback_snapshot(size_t input_len) const noexcept {
+  // 3x should cover worst-case percent-encoding of every input byte; the
+  // constant covers the handful of delimiter bytes a setter may add ("/.", "?",
+  // "#" and so on)
+  return buffer.size() + input_len * 3 + 16 > ada::get_max_input_length();
 }
 
 bool url_aggregator::set_protocol(const std::string_view input) {
@@ -223,21 +238,37 @@ bool url_aggregator::set_protocol(const std::string_view input) {
   view.append(":");
 
   std::string::iterator pointer =
-      std::find_if_not(view.begin(), view.end(), unicode::is_alnum_plus);
+      std::ranges::find_if_not(view, unicode::is_alnum_plus);
 
   if (pointer != view.end() && *pointer == ':') {
-    return parse_scheme_with_colon<true>(
-        std::string_view(view.data(), pointer - view.begin() + 1));
+    std::optional<url_aggregator> saved_url;
+    if (needs_rollback_snapshot(view.size())) {
+      saved_url = *this;
+    }
+    bool result = parse_scheme_with_colon<true>(
+        view.substr(0, pointer - view.begin() + 1));
+    if (result && saved_url && buffer.size() > ada::get_max_input_length()) {
+      *this = std::move(*saved_url);
+      return false;
+    }
+    return result;
   }
   return false;
 }
 
 bool url_aggregator::set_username(const std::string_view input) {
+  if (helpers::overlaps(input, buffer)) {
+    return set_username(std::string(input));
+  }
   ada_log("url_aggregator::set_username '", input, "' ");
   ADA_ASSERT_TRUE(validate());
   ADA_ASSERT_TRUE(!helpers::overlaps(input, buffer));
   if (cannot_have_credentials_or_port()) {
     return false;
+  }
+  std::optional<url_aggregator> saved_url;
+  if (needs_rollback_snapshot(input.size())) {
+    saved_url = *this;
   }
   size_t idx = ada::unicode::percent_encode_index(
       input, character_sets::USERINFO_PERCENT_ENCODE);
@@ -248,16 +279,27 @@ bool url_aggregator::set_username(const std::string_view input) {
     update_base_username(ada::unicode::percent_encode(
         input, character_sets::USERINFO_PERCENT_ENCODE, idx));
   }
+  if (saved_url && buffer.size() > ada::get_max_input_length()) {
+    *this = std::move(*saved_url);
+    return false;
+  }
   ADA_ASSERT_TRUE(validate());
   return true;
 }
 
 bool url_aggregator::set_password(const std::string_view input) {
+  if (helpers::overlaps(input, buffer)) {
+    return set_password(std::string(input));
+  }
   ada_log("url_aggregator::set_password '", input, "'");
   ADA_ASSERT_TRUE(validate());
   ADA_ASSERT_TRUE(!helpers::overlaps(input, buffer));
   if (cannot_have_credentials_or_port()) {
     return false;
+  }
+  std::optional<url_aggregator> saved_url;
+  if (needs_rollback_snapshot(input.size())) {
+    saved_url = *this;
   }
   size_t idx = ada::unicode::percent_encode_index(
       input, character_sets::USERINFO_PERCENT_ENCODE);
@@ -267,6 +309,10 @@ bool url_aggregator::set_password(const std::string_view input) {
     // We only create a temporary string if we have to!
     update_base_password(ada::unicode::percent_encode(
         input, character_sets::USERINFO_PERCENT_ENCODE, idx));
+  }
+  if (saved_url && buffer.size() > ada::get_max_input_length()) {
+    *this = std::move(*saved_url);
+    return false;
   }
   ADA_ASSERT_TRUE(validate());
   return true;
@@ -279,46 +325,79 @@ bool url_aggregator::set_port(const std::string_view input) {
   if (cannot_have_credentials_or_port()) {
     return false;
   }
-  std::string trimmed(input);
-  helpers::remove_ascii_tab_or_newline(trimmed);
-  if (trimmed.empty()) {
+
+  if (input.empty()) {
     clear_port();
     return true;
   }
-  // Input should not start with control characters.
-  if (ada::unicode::is_c0_control_or_space(trimmed.front())) {
-    return false;
+
+  std::string trimmed(input);
+  helpers::remove_ascii_tab_or_newline(trimmed);
+
+  if (trimmed.empty()) {
+    return true;
   }
-  // Input should contain at least one ascii digit.
-  if (input.find_first_of("0123456789") == std::string_view::npos) {
+
+  // Input should not start with a non-digit character.
+  if (!ada::unicode::is_ascii_digit(trimmed.front())) {
     return false;
   }
 
-  // Revert changes if parse_port fails.
-  uint32_t previous_port = components.port;
-  parse_port(trimmed);
-  if (is_valid) {
-    return true;
+  // Find the first non-digit character to determine the length of digits
+  auto first_non_digit =
+      std::ranges::find_if_not(trimmed, ada::unicode::is_ascii_digit);
+  std::string_view digits_to_parse =
+      std::string_view(trimmed.data(), first_non_digit - trimmed.begin());
+
+  // parse_port only touches the buffer once the digits are already known to
+  // be in range, so an invalid port never mutates anything and needs no
+  // rollback; a valid one can only grow the buffer by a few bytes.
+  std::optional<url_aggregator> saved_url;
+  if (needs_rollback_snapshot(digits_to_parse.size())) {
+    saved_url = *this;
   }
-  update_base_port(previous_port);
-  is_valid = true;
-  ADA_ASSERT_TRUE(validate());
-  return false;
+  parse_port(digits_to_parse);
+  if (!is_valid) {
+    is_valid = true;
+    ADA_ASSERT_TRUE(validate());
+    return false;
+  }
+  if (saved_url && buffer.size() > ada::get_max_input_length()) {
+    *this = std::move(*saved_url);
+    return false;
+  }
+  return true;
 }
 
 bool url_aggregator::set_pathname(const std::string_view input) {
+  if (helpers::overlaps(input, buffer)) {
+    return set_pathname(std::string(input));
+  }
   ada_log("url_aggregator::set_pathname ", input);
   ADA_ASSERT_TRUE(validate());
   ADA_ASSERT_TRUE(!helpers::overlaps(input, buffer));
   if (has_opaque_path) {
     return false;
   }
+  std::optional<url_aggregator> saved_url;
+  if (needs_rollback_snapshot(input.size())) {
+    saved_url = *this;
+  }
   clear_pathname();
   parse_path(input);
-  if (checkers::begins_with(get_pathname(), "//") && !has_authority() &&
-      !has_dash_dot()) {
+  if (get_pathname().starts_with("//") && !has_authority() && !has_dash_dot()) {
     buffer.insert(components.pathname_start, "/.");
     components.pathname_start += 2;
+    if (components.search_start != url_components::omitted) {
+      components.search_start += 2;
+    }
+    if (components.hash_start != url_components::omitted) {
+      components.hash_start += 2;
+    }
+  }
+  if (saved_url && buffer.size() > ada::get_max_input_length()) {
+    *this = std::move(*saved_url);
+    return false;
   }
   ADA_ASSERT_TRUE(validate());
   return true;
@@ -366,6 +445,10 @@ ada_really_inline void url_aggregator::parse_path(std::string_view input) {
 }
 
 void url_aggregator::set_search(const std::string_view input) {
+  if (helpers::overlaps(input, buffer)) {
+    set_search(std::string(input));
+    return;
+  }
   ada_log("url_aggregator::set_search ", input);
   ADA_ASSERT_TRUE(validate());
   ADA_ASSERT_TRUE(!helpers::overlaps(input, buffer));
@@ -375,19 +458,38 @@ void url_aggregator::set_search(const std::string_view input) {
     return;
   }
 
-  std::string new_value;
-  new_value = input[0] == '?' ? input.substr(1) : input;
-  helpers::remove_ascii_tab_or_newline(new_value);
+  std::string_view stripped = input[0] == '?' ? input.substr(1) : input;
+  // Fast path: no tabs/newlines (the common case) avoids the std::string
+  // allocation entirely by passing the view straight to update_base_search.
+  std::string cleaned;
+  std::string_view effective = stripped;
+  if (unicode::has_tabs_or_newline(stripped)) {
+    cleaned = stripped;
+    helpers::remove_ascii_tab_or_newline(cleaned);
+    effective = cleaned;
+  }
 
   auto query_percent_encode_set =
       is_special() ? ada::character_sets::SPECIAL_QUERY_PERCENT_ENCODE
                    : ada::character_sets::QUERY_PERCENT_ENCODE;
 
-  update_base_search(new_value, query_percent_encode_set);
+  std::optional<url_aggregator> saved_url;
+  if (needs_rollback_snapshot(effective.size())) {
+    saved_url = *this;
+  }
+  update_base_search(effective, query_percent_encode_set);
+  if (saved_url && buffer.size() > ada::get_max_input_length()) {
+    *this = std::move(*saved_url);
+    return;
+  }
   ADA_ASSERT_TRUE(validate());
 }
 
 void url_aggregator::set_hash(const std::string_view input) {
+  if (helpers::overlaps(input, buffer)) {
+    set_hash(std::string(input));
+    return;
+  }
   ada_log("url_aggregator::set_hash ", input);
   ADA_ASSERT_TRUE(validate());
   ADA_ASSERT_TRUE(!helpers::overlaps(input, buffer));
@@ -400,10 +502,25 @@ void url_aggregator::set_hash(const std::string_view input) {
     return;
   }
 
-  std::string new_value;
-  new_value = input[0] == '#' ? input.substr(1) : input;
-  helpers::remove_ascii_tab_or_newline(new_value);
-  update_unencoded_base_hash(new_value);
+  std::string_view stripped = input[0] == '#' ? input.substr(1) : input;
+  // Fast path: no tabs/newlines (the common case) avoids the std::string
+  // allocation entirely by passing the view straight through.
+  std::string cleaned;
+  std::string_view effective = stripped;
+  if (unicode::has_tabs_or_newline(stripped)) {
+    cleaned = stripped;
+    helpers::remove_ascii_tab_or_newline(cleaned);
+    effective = cleaned;
+  }
+  std::optional<url_aggregator> saved_url;
+  if (needs_rollback_snapshot(effective.size())) {
+    saved_url = *this;
+  }
+  update_unencoded_base_hash(effective);
+  if (saved_url && buffer.size() > ada::get_max_input_length()) {
+    *this = std::move(*saved_url);
+    return;
+  }
   ADA_ASSERT_TRUE(validate());
 }
 
@@ -414,9 +531,14 @@ bool url_aggregator::set_href(const std::string_view input) {
   ada_log("url_aggregator::set_href, success :", out.has_value());
 
   if (out) {
+    // The parser enforces get_max_input_length() on both the input and the
+    // normalized result. This is a defense-in-depth check.
+    if (out->buffer.size() > ada::get_max_input_length()) {
+      return false;
+    }
     ada_log("url_aggregator::set_href, parsed ", out->to_string());
     // TODO: Figure out why the following line puts test to never finish.
-    *this = *out;
+    *this = std::move(*out);
   }
 
   return out.has_value();
@@ -459,25 +581,75 @@ ada_really_inline bool url_aggregator::parse_host(std::string_view input) {
   // Often, the input does not contain any forbidden code points, and no upper
   // case ASCII letter, then we can just copy it to the buffer. We want to
   // optimize for such a common case.
+
+  // Fast path: try to parse as pure decimal IPv4 first.
+  const uint64_t fast_result = checkers::try_parse_ipv4_fast(input);
+  if (fast_result < checkers::ipv4_fast_fail) {
+    if (!input.empty() && input.back() == '.') {
+      update_base_hostname(input.substr(0, input.size() - 1));
+    } else {
+      update_base_hostname(input);
+    }
+    host_type = IPV4;
+    is_valid = true;
+    ada_log("parse_host fast path decimal ipv4");
+    ADA_ASSERT_TRUE(validate());
+    return true;
+  }
   uint8_t is_forbidden_or_upper =
       unicode::contains_forbidden_domain_code_point_or_upper(input.data(),
                                                              input.size());
-  // Minor optimization opportunity:
-  // contains_forbidden_domain_code_point_or_upper could be extend to check for
-  // the presence of characters that cannot appear in the ipv4 address and we
-  // could also check whether x and n and - are present, and so we could skip
-  // some of the checks below. However, the gains are likely to be small, and
-  // the code would be more complex.
-  if (is_forbidden_or_upper == 0 &&
-      input.find("xn-") == std::string_view::npos) {
-    // fast path
-    update_base_hostname(input);
-    if (checkers::is_ipv4(get_hostname())) {
-      ada_log("parse_host fast path ipv4");
-      return parse_ipv4(get_hostname(), true);
+  static constexpr std::string_view xn_dash{"xn-", 3};
+  if ((is_forbidden_or_upper & 1) == 0) {
+    if ((is_forbidden_or_upper & 2) != 0) {
+      std::string lowered(input);
+      unicode::to_lower_ascii(lowered.data(), lowered.size());
+      if (lowered.find('-') == std::string_view::npos ||
+          lowered.find(xn_dash) == std::string_view::npos) {
+        // Check IPv4 before mutating so failures leave the buffer untouched.
+        // This also avoids a double buffer rewrite for hex/octal IPv4.
+        if (checkers::is_ipv4(lowered)) {
+          ada_log("parse_host fast path ipv4");
+          return parse_ipv4(lowered, false);
+        }
+        update_base_hostname(lowered);
+        ada_log("parse_host fast path ", get_hostname());
+        is_valid = true;
+        return true;
+      }
+    } else if (input.find('-') == std::string_view::npos ||
+               input.find(xn_dash) == std::string_view::npos) {
+      // Check IPv4 before mutating so failures leave the buffer untouched.
+      if (checkers::is_ipv4(input)) {
+        ada_log("parse_host fast path ipv4");
+        return parse_ipv4(input, false);
+      }
+      update_base_hostname(input);
+      ada_log("parse_host fast path ", get_hostname());
+      is_valid = true;
+      return true;
     }
-    ada_log("parse_host fast path ", get_hostname());
-    return true;
+  } else if (const size_t first_percent = input.find('%');
+             first_percent != std::string_view::npos) {
+    std::string decoded = unicode::percent_decode(input, first_percent);
+    const uint8_t decoded_flags =
+        unicode::contains_forbidden_domain_code_point_or_upper(decoded.data(),
+                                                               decoded.size());
+    if ((decoded_flags & 1) == 0) {
+      if ((decoded_flags & 2) != 0) {
+        unicode::to_lower_ascii(decoded.data(), decoded.size());
+      }
+      if (decoded.find('-') == std::string_view::npos ||
+          decoded.find(xn_dash) == std::string_view::npos) {
+        // Check IPv4 before mutating so failures leave the buffer untouched.
+        if (checkers::is_ipv4(decoded)) {
+          return parse_ipv4(decoded, false);
+        }
+        update_base_hostname(decoded);
+        is_valid = true;
+        return true;
+      }
+    }
   }
   // We have encountered at least one forbidden code point or the input contains
   // 'xn-' (case insensitive), so we need to call 'to_ascii' to perform the full
@@ -493,8 +665,8 @@ ada_really_inline bool url_aggregator::parse_host(std::string_view input) {
   ada_log("parse_host to_ascii succeeded ", *host, " [", host->size(),
           " bytes]");
 
-  if (std::any_of(host.value().begin(), host.value().end(),
-                  ada::unicode::is_forbidden_domain_code_point)) {
+  if (std::ranges::any_of(host.value(),
+                          ada::unicode::is_forbidden_domain_code_point)) {
     return is_valid = false;
   }
 
@@ -519,20 +691,73 @@ bool url_aggregator::set_host_or_hostname(const std::string_view input) {
     return false;
   }
 
-  std::string previous_host(get_hostname());
-  uint32_t previous_port = components.port;
+  // parse_host no longer mutates the buffer on failure (IPv4 is checked
+  // before update_base_hostname), so the only rollback needed is for the
+  // length limit. Snapshot only when the bound can be reached, like the
+  // other setters do via needs_rollback_snapshot. That bound assumes
+  // percent-encoding (3x) is the worst growth, but domain to ASCII can grow
+  // a non-ASCII host further (U+337F, 3 bytes, becomes the 17-byte label
+  // "xn--6oqv20b1zgzxr"), so a non-ASCII host always takes the snapshot.
+  const bool was_valid = is_valid;
+  std::optional<url_aggregator> saved_url;
+  // The 3x bound covers percent-encoding. Domain-to-ASCII can grow a
+  // non-ASCII host further, so those inputs always snapshot. The byte
+  // scan runs only when the 3x bound did not already require a snapshot
+  // (the common ASCII setter path stays a size compare).
+  bool take_snapshot = needs_rollback_snapshot(input.size());
+  if (!take_snapshot) {
+    const size_t host_end = input.find('#');
+    const size_t n =
+        host_end == std::string_view::npos ? input.size() : host_end;
+    for (size_t i = 0; i < n; ++i) {
+      if (static_cast<unsigned char>(input[i]) >= 0x80) {
+        take_snapshot = true;
+        break;
+      }
+    }
+  }
+  if (take_snapshot) {
+    saved_url = *this;
+  }
+
+  auto restore_on_failure = [&]() {
+    if (saved_url) {
+      *this = std::move(*saved_url);
+    } else {
+      // Buffer is untouched on parse failure; just restore the is_valid flag
+      // that parse_host may have cleared.
+      is_valid = was_valid;
+    }
+  };
 
   size_t host_end_pos = input.find('#');
-  std::string _host(input.data(), host_end_pos != std::string_view::npos
-                                      ? host_end_pos
-                                      : input.size());
-  helpers::remove_ascii_tab_or_newline(_host);
-  std::string_view new_host(_host);
+  std::string_view host_input(
+      input.data(),
+      host_end_pos != std::string_view::npos ? host_end_pos : input.size());
+  // Fast path: no tabs/newlines (the common case) avoids the std::string
+  // allocation by viewing the input prefix directly.
+  std::string _host_buf;
+  std::string_view new_host;
+  if (unicode::has_tabs_or_newline(host_input)) {
+    _host_buf = host_input;
+    helpers::remove_ascii_tab_or_newline(_host_buf);
+    new_host = _host_buf;
+  } else {
+    new_host = host_input;
+  }
+
+  auto check_url_size = [&]() -> bool {
+    if (saved_url && buffer.size() > ada::get_max_input_length()) {
+      *this = std::move(*saved_url);
+      return false;
+    }
+    return true;
+  };
 
   // If url's scheme is "file", then set state to file host state, instead of
   // host state.
   if (type != ada::scheme::type::FILE) {
-    std::string_view host_view(_host.data(), _host.length());
+    std::string_view host_view = new_host;
     auto [location, found_colon] =
         helpers::get_host_delimiter_location(is_special(), host_view);
 
@@ -540,43 +765,86 @@ bool url_aggregator::set_host_or_hostname(const std::string_view input) {
     // Note: the 'found_colon' value is true if and only if a colon was
     // encountered while not inside brackets.
     if (found_colon) {
-      if (override_hostname) {
+      // If buffer is the empty string, host-missing validation error, return
+      // failure.
+      std::string_view host_buffer = host_view.substr(0, location);
+      if (host_buffer.empty()) {
         return false;
       }
-      std::string_view sub_buffer = new_host.substr(location + 1);
-      if (!sub_buffer.empty()) {
-        set_port(sub_buffer);
-      }
-    }
-    // If url is special and host_view is the empty string, validation error,
-    // return failure. Otherwise, if state override is given, host_view is the
-    // empty string, and either url includes credentials or url's port is
-    // non-null, return.
-    else if (host_view.empty() &&
-             (is_special() || has_credentials() || has_port())) {
-      return false;
-    }
 
-    // Let host be the result of host parsing host_view with url is not special.
-    if (host_view.empty() && !is_special()) {
-      if (has_hostname()) {
-        clear_hostname();  // easy!
+      // If state override is given and state override is hostname state, then
+      // return failure.
+      if constexpr (override_hostname) {
+        return false;
+      }
+
+      // Let host be the result of host parsing buffer with url is not special.
+      bool succeeded = parse_host(host_buffer);
+      if (!succeeded) {
+        restore_on_failure();
+        return false;
       } else if (has_dash_dot()) {
-        add_authority_slashes_if_needed();
+        // The url now has a non-null host, so the "/." that guarded a
+        // leading "//" path is no longer needed. Drop it before the port is
+        // inserted at host_end, otherwise it stays wedged in the path.
         delete_dash_dot();
       }
-      return true;
-    }
 
-    bool succeeded = parse_host(host_view);
-    if (!succeeded) {
-      update_base_hostname(previous_host);
-      update_base_port(previous_port);
-    } else if (has_dash_dot()) {
-      // Should remove dash_dot from pathname
-      delete_dash_dot();
+      // Set url's host to host, buffer to the empty string, and state to port
+      // state.
+      // Not set_port(): its size check and rollback cover only the port.
+      std::string_view port_buffer = new_host.substr(location + 1);
+      std::string_view digits =
+          port_buffer.substr(0, port_buffer.find_first_not_of("0123456789"));
+      if (!digits.empty() && !cannot_have_credentials_or_port()) {
+        parse_port(digits);
+        is_valid = true;  // an out-of-range port is ignored
+      }
+      return check_url_size();
     }
-    return succeeded;
+    // Otherwise, if one of the following is true:
+    // - c is the EOF code point, U+002F (/), U+003F (?), or U+0023 (#)
+    // - url is special and c is U+005C (\)
+    else {
+      // If url is special and host_view is the empty string, host-missing
+      // validation error, return failure.
+      if (host_view.empty() && is_special()) {
+        return false;
+      }
+
+      // Otherwise, if state override is given, host_view is the empty string,
+      // and either url includes credentials or url's port is non-null, then
+      // return failure.
+      if (host_view.empty() && (has_credentials() || has_port())) {
+        return false;
+      }
+
+      // Let host be the result of host parsing host_view with url is not
+      // special.
+      if (host_view.empty() && !is_special()) {
+        if (has_hostname()) {
+          clear_hostname();  // easy!
+        } else if (has_dash_dot()) {
+          add_authority_slashes_if_needed();
+          delete_dash_dot();
+        } else {
+          // The url has no authority yet (e.g. "foo:/bar"); setting an empty
+          // host must still give it an (empty) authority, matching ada::url.
+          add_authority_slashes_if_needed();
+        }
+        return check_url_size();
+      }
+
+      bool succeeded = parse_host(host_view);
+      if (!succeeded) {
+        restore_on_failure();
+        return false;
+      } else if (has_dash_dot()) {
+        // Should remove dash_dot from pathname
+        delete_dash_dot();
+      }
+      return check_url_size();
+    }
   }
 
   size_t location = new_host.find_first_of("/\\?");
@@ -590,8 +858,7 @@ bool url_aggregator::set_host_or_hostname(const std::string_view input) {
   } else {
     // Let host be the result of host parsing buffer with url is not special.
     if (!parse_host(new_host)) {
-      update_base_hostname(previous_host);
-      update_base_port(previous_port);
+      restore_on_failure();
       return false;
     }
 
@@ -602,10 +869,13 @@ bool url_aggregator::set_host_or_hostname(const std::string_view input) {
     }
   }
   ADA_ASSERT_TRUE(validate());
-  return true;
+  return check_url_size();
 }
 
 bool url_aggregator::set_host(const std::string_view input) {
+  if (helpers::overlaps(input, buffer)) {
+    return set_host(std::string(input));
+  }
   ada_log("url_aggregator::set_host '", input, "'");
   ADA_ASSERT_TRUE(validate());
   ADA_ASSERT_TRUE(!helpers::overlaps(input, buffer));
@@ -613,13 +883,16 @@ bool url_aggregator::set_host(const std::string_view input) {
 }
 
 bool url_aggregator::set_hostname(const std::string_view input) {
+  if (helpers::overlaps(input, buffer)) {
+    return set_hostname(std::string(input));
+  }
   ada_log("url_aggregator::set_hostname '", input, "'");
   ADA_ASSERT_TRUE(validate());
   ADA_ASSERT_TRUE(!helpers::overlaps(input, buffer));
   return set_host_or_hostname<true>(input);
 }
 
-[[nodiscard]] std::string url_aggregator::get_origin() const noexcept {
+[[nodiscard]] std::string url_aggregator::get_origin() const {
   ada_log("url_aggregator::get_origin");
   if (is_special()) {
     // Return a new opaque origin.
@@ -646,7 +919,7 @@ bool url_aggregator::set_hostname(const std::string_view input) {
   return "null";
 }
 
-[[nodiscard]] std::string_view url_aggregator::get_username() const noexcept
+[[nodiscard]] std::string_view url_aggregator::get_username() const
     ada_lifetime_bound {
   ada_log("url_aggregator::get_username");
   if (has_non_empty_username()) {
@@ -656,7 +929,7 @@ bool url_aggregator::set_hostname(const std::string_view input) {
   return "";
 }
 
-[[nodiscard]] std::string_view url_aggregator::get_password() const noexcept
+[[nodiscard]] std::string_view url_aggregator::get_password() const
     ada_lifetime_bound {
   ada_log("url_aggregator::get_password");
   if (has_non_empty_password()) {
@@ -666,7 +939,7 @@ bool url_aggregator::set_hostname(const std::string_view input) {
   return "";
 }
 
-[[nodiscard]] std::string_view url_aggregator::get_port() const noexcept
+[[nodiscard]] std::string_view url_aggregator::get_port() const
     ada_lifetime_bound {
   ada_log("url_aggregator::get_port");
   if (components.port == url_components::omitted) {
@@ -676,7 +949,7 @@ bool url_aggregator::set_hostname(const std::string_view input) {
                             components.pathname_start);
 }
 
-[[nodiscard]] std::string_view url_aggregator::get_hash() const noexcept
+[[nodiscard]] std::string_view url_aggregator::get_hash() const
     ada_lifetime_bound {
   ada_log("url_aggregator::get_hash");
   // If this's URL's fragment is either null or the empty string, then return
@@ -690,7 +963,7 @@ bool url_aggregator::set_hostname(const std::string_view input) {
   return helpers::substring(buffer, components.hash_start);
 }
 
-[[nodiscard]] std::string_view url_aggregator::get_host() const noexcept
+[[nodiscard]] std::string_view url_aggregator::get_host() const
     ada_lifetime_bound {
   ada_log("url_aggregator::get_host");
   // Technically, we should check if there is a hostname, but
@@ -709,7 +982,7 @@ bool url_aggregator::set_hostname(const std::string_view input) {
   return helpers::substring(buffer, start, components.pathname_start);
 }
 
-[[nodiscard]] std::string_view url_aggregator::get_hostname() const noexcept
+[[nodiscard]] std::string_view url_aggregator::get_hostname() const
     ada_lifetime_bound {
   ada_log("url_aggregator::get_hostname");
   // Technically, we should check if there is a hostname, but
@@ -724,22 +997,7 @@ bool url_aggregator::set_hostname(const std::string_view input) {
   return helpers::substring(buffer, start, components.host_end);
 }
 
-[[nodiscard]] std::string_view url_aggregator::get_pathname() const noexcept
-    ada_lifetime_bound {
-  ada_log("url_aggregator::get_pathname pathname_start = ",
-          components.pathname_start, " buffer.size() = ", buffer.size(),
-          " components.search_start = ", components.search_start,
-          " components.hash_start = ", components.hash_start);
-  auto ending_index = uint32_t(buffer.size());
-  if (components.search_start != url_components::omitted) {
-    ending_index = components.search_start;
-  } else if (components.hash_start != url_components::omitted) {
-    ending_index = components.hash_start;
-  }
-  return helpers::substring(buffer, components.pathname_start, ending_index);
-}
-
-[[nodiscard]] std::string_view url_aggregator::get_search() const noexcept
+[[nodiscard]] std::string_view url_aggregator::get_search() const
     ada_lifetime_bound {
   ada_log("url_aggregator::get_search");
   // If this's URL's query is either null or the empty string, then return the
@@ -757,7 +1015,7 @@ bool url_aggregator::set_hostname(const std::string_view input) {
   return helpers::substring(buffer, components.search_start, ending_index);
 }
 
-[[nodiscard]] std::string_view url_aggregator::get_protocol() const noexcept
+[[nodiscard]] std::string_view url_aggregator::get_protocol() const
     ada_lifetime_bound {
   ada_log("url_aggregator::get_protocol");
   return helpers::substring(buffer, 0, components.protocol_end);
@@ -860,7 +1118,14 @@ bool url_aggregator::set_hostname(const std::string_view input) {
   if (components.host_start == components.host_end) {
     return false;
   }
-  return checkers::verify_dns_length(get_hostname());
+  // Avoid allocation: construct a string_view directly into the buffer.
+  size_t start = components.host_start;
+  if (components.host_end > components.host_start &&
+      buffer[components.host_start] == '@') {
+    start++;
+  }
+  return checkers::verify_dns_length(
+      std::string_view(buffer.data() + start, components.host_end - start));
 }
 
 bool url_aggregator::parse_ipv4(std::string_view input, bool in_place) {
@@ -868,91 +1133,74 @@ bool url_aggregator::parse_ipv4(std::string_view input, bool in_place) {
           " bytes], overlaps with buffer: ",
           helpers::overlaps(input, buffer) ? "yes" : "no");
   ADA_ASSERT_TRUE(validate());
+  if (input.empty()) {
+    return is_valid = false;
+  }
   const bool trailing_dot = (input.back() == '.');
   if (trailing_dot) {
     input.remove_suffix(1);
-  }
-  size_t digit_count{0};
-  int pure_decimal_count = 0;  // entries that are decimal
-  uint64_t ipv4{0};
-  // we could unroll for better performance?
-  for (; (digit_count < 4) && !(input.empty()); digit_count++) {
-    uint32_t
-        segment_result{};  // If any number exceeds 32 bits, we have an error.
-    bool is_hex = checkers::has_hex_prefix(input);
-    if (is_hex && ((input.length() == 2) ||
-                   ((input.length() > 2) && (input[2] == '.')))) {
-      // special case
-      segment_result = 0;
-      input.remove_prefix(2);
-    } else {
-      std::from_chars_result r{};
-      if (is_hex) {
-        ada_log("parse_ipv4 trying to parse hex number");
-        r = std::from_chars(input.data() + 2, input.data() + input.size(),
-                            segment_result, 16);
-      } else if ((input.length() >= 2) && input[0] == '0' &&
-                 checkers::is_digit(input[1])) {
-        ada_log("parse_ipv4 trying to parse octal number");
-        r = std::from_chars(input.data() + 1, input.data() + input.size(),
-                            segment_result, 8);
-      } else {
-        ada_log("parse_ipv4 trying to parse decimal number");
-        pure_decimal_count++;
-        r = std::from_chars(input.data(), input.data() + input.size(),
-                            segment_result, 10);
-      }
-      if (r.ec != std::errc()) {
-        ada_log("parse_ipv4 parsing failed");
-        return is_valid = false;
-      }
-      ada_log("parse_ipv4 parsed ", segment_result);
-      input.remove_prefix(r.ptr - input.data());
-    }
     if (input.empty()) {
-      // We have the last value.
-      // At this stage, ipv4 contains digit_count*8 bits.
-      // So we have 32-digit_count*8 bits left.
-      if (segment_result >= (uint64_t(1) << (32 - digit_count * 8))) {
-        return is_valid = false;
-      }
-      ipv4 <<= (32 - digit_count * 8);
-      ipv4 |= segment_result;
-      goto final;
-    } else {
-      // There is more, so that the value must no be larger than 255
-      // and we must have a '.'.
-      if ((segment_result > 255) || (input[0] != '.')) {
-        return is_valid = false;
-      }
-      ipv4 <<= 8;
-      ipv4 |= segment_result;
-      input.remove_prefix(1);  // remove '.'
+      return is_valid = false;
     }
   }
-  if ((digit_count != 4) || (!input.empty())) {
-    ada_log("parse_ipv4 found invalid (more than 4 numbers or empty) ");
+
+  const uint64_t fast = checkers::try_parse_ipv4_fast(input);
+  if (fast < checkers::ipv4_fast_fail) [[likely]] {
+    // Pure decimal: keep the buffer when it already holds the address.
+    // Otherwise write the (trailing-dot-stripped) input.
+    if (!(in_place && !trailing_dot)) {
+      if (helpers::overlaps(input, buffer)) {
+        update_base_hostname(std::string(input));
+      } else {
+        update_base_hostname(input);
+      }
+    }
+    host_type = IPV4;
+    ADA_ASSERT_TRUE(validate());
+    return true;
+  }
+
+  const char* p = input.data();
+  const char* end = p + input.size();
+  uint64_t ipv4 = 0;
+  int digit_count = 0;
+  int pure_decimal_count = 0;
+
+  for (; digit_count < 4 && p < end; ++digit_count) {
+    uint64_t segment = 0;
+    bool pure = false;
+    if (!detail::parse_ipv4_number(p, end, segment, pure)) {
+      return is_valid = false;
+    }
+    if (pure) {
+      ++pure_decimal_count;
+    }
+    if (p >= end) {
+      const unsigned shift = static_cast<unsigned>(32 - digit_count * 8);
+      if (segment >= (uint64_t{1} << shift)) {
+        return is_valid = false;
+      }
+      ipv4 = (ipv4 << shift) | segment;
+      goto ipv4_done;
+    }
+    if (segment > 255 || *p != '.') {
+      return is_valid = false;
+    }
+    ipv4 = (ipv4 << 8) | segment;
+    ++p;
+  }
+  if (digit_count != 4 || p != end) {
     return is_valid = false;
   }
-final:
+ipv4_done:
   ada_log("url_aggregator::parse_ipv4 completed ", get_href(),
           " host: ", get_host());
-
-  // We could also check r.ptr to see where the parsing ended.
   if (in_place && pure_decimal_count == 4 && !trailing_dot) {
     ada_log(
         "url_aggregator::parse_ipv4 completed and was already correct in the "
         "buffer");
-    // The original input was already all decimal and we validated it. So we
-    // don't need to do anything.
   } else {
-    ada_log("url_aggregator::parse_ipv4 completed and we need to update it");
-    // Optimization opportunity: Get rid of unnecessary string return in ipv4
-    // serializer.
-    // TODO: This is likely a bug because it goes back update_base_hostname, not
-    // what we want to do.
-    update_base_hostname(
-        ada::serializers::ipv4(ipv4));  // We have to reserialize the address.
+    update_base_hostname(ada::serializers::ipv4(ipv4));
   }
   host_type = IPV4;
   ADA_ASSERT_TRUE(validate());
@@ -960,237 +1208,151 @@ final:
 }
 
 bool url_aggregator::parse_ipv6(std::string_view input) {
-  // TODO: Implement in_place optimization: we know that input points
-  // in the buffer, so we can just check whether the buffer is already
-  // well formatted.
-  // TODO: Find a way to merge parse_ipv6 with url.cpp implementation.
   ada_log("parse_ipv6 ", input, " [", input.size(), " bytes]");
   ADA_ASSERT_TRUE(validate());
   ADA_ASSERT_TRUE(!helpers::overlaps(input, buffer));
-  if (input.empty()) {
+  if (input.empty() || input.size() > 45) [[unlikely]] {
     return is_valid = false;
   }
-  // Let address be a new IPv6 address whose IPv6 pieces are all 0.
   std::array<uint16_t, 8> address{};
-
-  // Let pieceIndex be 0.
-  int piece_index = 0;
-
-  // Let compress be null.
-  std::optional<int> compress{};
-
-  // Let pointer be a pointer for input.
-  std::string_view::iterator pointer = input.begin();
-
-  // If c is U+003A (:), then:
-  if (input[0] == ':') {
-    // If remaining does not start with U+003A (:), validation error, return
-    // failure.
-    if (input.size() == 1 || input[1] != ':') {
-      ada_log("parse_ipv6 starts with : but the rest does not start with :");
+#if defined(ADA_AVX512_IPV6)
+  if (bool simd_valid; detail::try_parse_ipv6_avx512(input.data(), input.size(),
+                                                     address, simd_valid)) {
+    if (!simd_valid) [[unlikely]] {
       return is_valid = false;
     }
+    const std::string serialized = ada::serializers::ipv6(address);
+    if (get_hostname() != serialized) {
+      update_base_hostname(serialized);
+    }
+    host_type = IPV6;
+    return true;
+  }
+  address = {};
+#endif
+  const char* pointer = input.data();
+  const char* const end = pointer + input.size();
+  int piece_index = 0;
+  int compress = -1;
 
-    // Increase pointer by 2.
+  if (*pointer == ':') {
+    if (input.size() == 1 || pointer[1] != ':') [[unlikely]] {
+      return is_valid = false;
+    }
     pointer += 2;
-
-    // Increase pieceIndex by 1 and then set compress to pieceIndex.
     compress = ++piece_index;
   }
 
-  // While c is not the EOF code point:
-  while (pointer != input.end()) {
-    // If pieceIndex is 8, validation error, return failure.
-    if (piece_index == 8) {
-      ada_log("parse_ipv6 piece_index == 8");
+  while (pointer != end) {
+    if (piece_index == 8) [[unlikely]] {
       return is_valid = false;
     }
-
-    // If c is U+003A (:), then:
     if (*pointer == ':') {
-      // If compress is non-null, validation error, return failure.
-      if (compress.has_value()) {
-        ada_log("parse_ipv6 compress is non-null");
+      if (compress != -1) [[unlikely]] {
         return is_valid = false;
       }
-
-      // Increase pointer and pieceIndex by 1, set compress to pieceIndex, and
-      // then continue.
-      pointer++;
+      ++pointer;
       compress = ++piece_index;
       continue;
     }
 
-    // Let value and length be 0.
-    uint16_t value = 0, length = 0;
+    uint16_t value = 0;
+    const int length = detail::parse_hex_piece(pointer, end, value);
 
-    // While length is less than 4 and c is an ASCII hex digit,
-    // set value to value times 0x10 + c interpreted as hexadecimal number, and
-    // increase pointer and length by 1.
-    while (length < 4 && pointer != input.end() &&
-           unicode::is_ascii_hex_digit(*pointer)) {
-      // https://stackoverflow.com/questions/39060852/why-does-the-addition-of-two-shorts-return-an-int
-      value = uint16_t(value * 0x10 + unicode::convert_hex_to_binary(*pointer));
-      pointer++;
-      length++;
-    }
-
-    // If c is U+002E (.), then:
-    if (pointer != input.end() && *pointer == '.') {
-      // If length is 0, validation error, return failure.
-      if (length == 0) {
-        ada_log("parse_ipv6 length is 0");
+    if (pointer != end && *pointer == '.') {
+      if (length == 0) [[unlikely]] {
         return is_valid = false;
       }
-
-      // Decrease pointer by length.
       pointer -= length;
-
-      // If pieceIndex is greater than 6, validation error, return failure.
-      if (piece_index > 6) {
-        ada_log("parse_ipv6 piece_index > 6");
+      if (piece_index > 6) [[unlikely]] {
         return is_valid = false;
       }
 
-      // Let numbersSeen be 0.
       int numbers_seen = 0;
-
-      // While c is not the EOF code point:
-      while (pointer != input.end()) {
-        // Let ipv4Piece be null.
-        std::optional<uint16_t> ipv4_piece{};
-
-        // If numbersSeen is greater than 0, then:
+      while (pointer != end) {
+        int ipv4_piece = -1;
         if (numbers_seen > 0) {
-          // If c is a U+002E (.) and numbersSeen is less than 4, then increase
-          // pointer by 1.
           if (*pointer == '.' && numbers_seen < 4) {
-            pointer++;
+            ++pointer;
           } else {
-            // Otherwise, validation error, return failure.
-            ada_log("parse_ipv6 Otherwise, validation error, return failure");
             return is_valid = false;
           }
         }
-
-        // If c is not an ASCII digit, validation error, return failure.
-        if (pointer == input.end() || !checkers::is_digit(*pointer)) {
-          ada_log(
-              "parse_ipv6 If c is not an ASCII digit, validation error, return "
-              "failure");
+        if (pointer == end || *pointer < '0' || *pointer > '9') [[unlikely]] {
           return is_valid = false;
         }
-
-        // While c is an ASCII digit:
-        while (pointer != input.end() && checkers::is_digit(*pointer)) {
-          // Let number be c interpreted as decimal number.
-          int number = *pointer - '0';
-
-          // If ipv4Piece is null, then set ipv4Piece to number.
-          if (!ipv4_piece.has_value()) {
-            ipv4_piece = number;
-          }
-          // Otherwise, if ipv4Piece is 0, validation error, return failure.
-          else if (ipv4_piece == 0) {
-            ada_log("parse_ipv6 if ipv4Piece is 0, validation error");
+        ipv4_piece = *pointer - '0';
+        ++pointer;
+        if (pointer != end && *pointer >= '0' && *pointer <= '9') {
+          if (ipv4_piece == 0) [[unlikely]] {
             return is_valid = false;
           }
-          // Otherwise, set ipv4Piece to ipv4Piece times 10 + number.
-          else {
-            ipv4_piece = *ipv4_piece * 10 + number;
+          ipv4_piece = ipv4_piece * 10 + (*pointer - '0');
+          ++pointer;
+          if (pointer != end && *pointer >= '0' && *pointer <= '9') {
+            ipv4_piece = ipv4_piece * 10 + (*pointer - '0');
+            ++pointer;
+            if (ipv4_piece > 255) [[unlikely]] {
+              return is_valid = false;
+            }
           }
-
-          // If ipv4Piece is greater than 255, validation error, return failure.
-          if (ipv4_piece > 255) {
-            ada_log("parse_ipv6 ipv4_piece > 255");
-            return is_valid = false;
-          }
-
-          // Increase pointer by 1.
-          pointer++;
         }
-
-        // Set address[pieceIndex] to address[pieceIndex] times 0x100 +
-        // ipv4Piece.
-        // https://stackoverflow.com/questions/39060852/why-does-the-addition-of-two-shorts-return-an-int
-        address[piece_index] =
-            uint16_t(address[piece_index] * 0x100 + *ipv4_piece);
-
-        // Increase numbersSeen by 1.
-        numbers_seen++;
-
-        // If numbersSeen is 2 or 4, then increase pieceIndex by 1.
+        address[static_cast<size_t>(piece_index)] = static_cast<uint16_t>(
+            address[static_cast<size_t>(piece_index)] * 0x100 +
+            static_cast<uint16_t>(ipv4_piece));
+        ++numbers_seen;
         if (numbers_seen == 2 || numbers_seen == 4) {
-          piece_index++;
+          ++piece_index;
         }
       }
-
-      // If numbersSeen is not 4, validation error, return failure.
-      if (numbers_seen != 4) {
+      if (numbers_seen != 4) [[unlikely]] {
         return is_valid = false;
       }
-
-      // Break.
       break;
     }
-    // Otherwise, if c is U+003A (:):
-    else if ((pointer != input.end()) && (*pointer == ':')) {
-      // Increase pointer by 1.
-      pointer++;
 
-      // If c is the EOF code point, validation error, return failure.
-      if (pointer == input.end()) {
-        ada_log(
-            "parse_ipv6 If c is the EOF code point, validation error, return "
-            "failure");
-        return is_valid = false;
-      }
-    }
-    // Otherwise, if c is not the EOF code point, validation error, return
-    // failure.
-    else if (pointer != input.end()) {
-      ada_log(
-          "parse_ipv6 Otherwise, if c is not the EOF code point, validation "
-          "error, return failure");
+    if (length == 0) [[unlikely]] {
       return is_valid = false;
     }
 
-    // Set address[pieceIndex] to value.
-    address[piece_index] = value;
-
-    // Increase pieceIndex by 1.
-    piece_index++;
-  }
-
-  // If compress is non-null, then:
-  if (compress.has_value()) {
-    // Let swaps be pieceIndex - compress.
-    int swaps = piece_index - *compress;
-
-    // Set pieceIndex to 7.
-    piece_index = 7;
-
-    // While pieceIndex is not 0 and swaps is greater than 0,
-    // swap address[pieceIndex] with address[compress + swaps - 1], and then
-    // decrease both pieceIndex and swaps by 1.
-    while (piece_index != 0 && swaps > 0) {
-      std::swap(address[piece_index], address[*compress + swaps - 1]);
-      piece_index--;
-      swaps--;
+    if (pointer != end && *pointer == ':') {
+      ++pointer;
+      if (pointer == end) [[unlikely]] {
+        return is_valid = false;
+      }
+    } else if (pointer != end) [[unlikely]] {
+      return is_valid = false;
     }
+
+    address[static_cast<size_t>(piece_index)] = value;
+    ++piece_index;
   }
-  // Otherwise, if compress is null and pieceIndex is not 8, validation error,
-  // return failure.
-  else if (piece_index != 8) {
-    ada_log(
-        "parse_ipv6 if compress is null and pieceIndex is not 8, validation "
-        "error, return failure");
+
+  if (compress != -1) {
+    const int right = piece_index - compress;
+    if (right > 0) {
+      const size_t dest = static_cast<size_t>(8 - right);
+      const size_t src = static_cast<size_t>(compress);
+      if (dest != src) {
+        for (size_t i = static_cast<size_t>(right); i-- > 0;) {
+          address[dest + i] = address[src + i];
+          address[src + i] = 0;
+        }
+      }
+    }
+  } else if (piece_index != 8) [[unlikely]] {
     return is_valid = false;
   }
-  // TODO: Optimization opportunity: Get rid of unnecessary string creation.
-  // TODO: This is likely a bug because it goes back update_base_hostname, not
-  // what we want to do.
-  update_base_hostname(ada::serializers::ipv6(address));
+
+  // Serialize once; skip rewrite when hostname is already canonical.
+  const std::string serialized = ada::serializers::ipv6(address);
+  const std::string_view current = get_hostname();
+  if (current.size() == serialized.size() &&
+      std::memcmp(current.data(), serialized.data(), serialized.size()) == 0) {
+    ada_log("parse_ipv6 in-place canonical match");
+  } else {
+    update_base_hostname(serialized);
+  }
   ada_log("parse_ipv6 ", get_hostname());
   ADA_ASSERT_TRUE(validate());
   host_type = IPV6;
@@ -1201,8 +1363,7 @@ bool url_aggregator::parse_opaque_host(std::string_view input) {
   ada_log("parse_opaque_host ", input, " [", input.size(), " bytes]");
   ADA_ASSERT_TRUE(validate());
   ADA_ASSERT_TRUE(!helpers::overlaps(input, buffer));
-  if (std::any_of(input.begin(), input.end(),
-                  ada::unicode::is_forbidden_host_code_point)) {
+  if (std::ranges::any_of(input, ada::unicode::is_forbidden_host_code_point)) {
     return is_valid = false;
   }
 
@@ -1378,176 +1539,6 @@ bool url_aggregator::parse_opaque_host(std::string_view input) {
   return answer;
 }
 
-[[nodiscard]] bool url_aggregator::validate() const noexcept {
-  if (!is_valid) {
-    return true;
-  }
-  if (!components.check_offset_consistency()) {
-    ada_log("url_aggregator::validate inconsistent components \n",
-            to_diagram());
-    return false;
-  }
-  // We have a credible components struct, but let us investivate more
-  // carefully:
-  /**
-   * https://user:pass@example.com:1234/foo/bar?baz#quux
-   *       |     |    |          | ^^^^|       |   |
-   *       |     |    |          | |   |       |   `----- hash_start
-   *       |     |    |          | |   |       `--------- search_start
-   *       |     |    |          | |   `----------------- pathname_start
-   *       |     |    |          | `--------------------- port
-   *       |     |    |          `----------------------- host_end
-   *       |     |    `---------------------------------- host_start
-   *       |     `--------------------------------------- username_end
-   *       `--------------------------------------------- protocol_end
-   */
-  if (components.protocol_end == url_components::omitted) {
-    ada_log("url_aggregator::validate omitted protocol_end \n", to_diagram());
-    return false;
-  }
-  if (components.username_end == url_components::omitted) {
-    ada_log("url_aggregator::validate omitted username_end \n", to_diagram());
-    return false;
-  }
-  if (components.host_start == url_components::omitted) {
-    ada_log("url_aggregator::validate omitted host_start \n", to_diagram());
-    return false;
-  }
-  if (components.host_end == url_components::omitted) {
-    ada_log("url_aggregator::validate omitted host_end \n", to_diagram());
-    return false;
-  }
-  if (components.pathname_start == url_components::omitted) {
-    ada_log("url_aggregator::validate omitted pathname_start \n", to_diagram());
-    return false;
-  }
-
-  if (components.protocol_end > buffer.size()) {
-    ada_log("url_aggregator::validate protocol_end overflow \n", to_diagram());
-    return false;
-  }
-  if (components.username_end > buffer.size()) {
-    ada_log("url_aggregator::validate username_end overflow \n", to_diagram());
-    return false;
-  }
-  if (components.host_start > buffer.size()) {
-    ada_log("url_aggregator::validate host_start overflow \n", to_diagram());
-    return false;
-  }
-  if (components.host_end > buffer.size()) {
-    ada_log("url_aggregator::validate host_end overflow \n", to_diagram());
-    return false;
-  }
-  if (components.pathname_start > buffer.size()) {
-    ada_log("url_aggregator::validate pathname_start overflow \n",
-            to_diagram());
-    return false;
-  }
-
-  if (components.protocol_end > 0) {
-    if (buffer[components.protocol_end - 1] != ':') {
-      ada_log(
-          "url_aggregator::validate missing : at the end of the protocol \n",
-          to_diagram());
-      return false;
-    }
-  }
-
-  if (components.username_end != buffer.size() &&
-      components.username_end > components.protocol_end + 2) {
-    if (buffer[components.username_end] != ':' &&
-        buffer[components.username_end] != '@') {
-      ada_log(
-          "url_aggregator::validate missing : or @ at the end of the username "
-          "\n",
-          to_diagram());
-      return false;
-    }
-  }
-
-  if (components.host_start != buffer.size()) {
-    if (components.host_start > components.username_end) {
-      if (buffer[components.host_start] != '@') {
-        ada_log(
-            "url_aggregator::validate missing @ at the end of the password \n",
-            to_diagram());
-        return false;
-      }
-    } else if (components.host_start == components.username_end &&
-               components.host_end > components.host_start) {
-      if (components.host_start == components.protocol_end + 2) {
-        if (buffer[components.protocol_end] != '/' ||
-            buffer[components.protocol_end + 1] != '/') {
-          ada_log(
-              "url_aggregator::validate missing // between protocol and host "
-              "\n",
-              to_diagram());
-          return false;
-        }
-      } else {
-        if (components.host_start > components.protocol_end &&
-            buffer[components.host_start] != '@') {
-          ada_log(
-              "url_aggregator::validate missing @ at the end of the username "
-              "\n",
-              to_diagram());
-          return false;
-        }
-      }
-    } else {
-      if (components.host_end != components.host_start) {
-        ada_log("url_aggregator::validate expected omitted host \n",
-                to_diagram());
-        return false;
-      }
-    }
-  }
-  if (components.host_end != buffer.size() &&
-      components.pathname_start > components.host_end) {
-    if (components.pathname_start == components.host_end + 2 &&
-        buffer[components.host_end] == '/' &&
-        buffer[components.host_end + 1] == '.') {
-      if (components.pathname_start + 1 >= buffer.size() ||
-          buffer[components.pathname_start] != '/' ||
-          buffer[components.pathname_start + 1] != '/') {
-        ada_log(
-            "url_aggregator::validate expected the path to begin with // \n",
-            to_diagram());
-        return false;
-      }
-    } else if (buffer[components.host_end] != ':') {
-      ada_log("url_aggregator::validate missing : at the port \n",
-              to_diagram());
-      return false;
-    }
-  }
-  if (components.pathname_start != buffer.size() &&
-      components.pathname_start < components.search_start &&
-      components.pathname_start < components.hash_start && !has_opaque_path) {
-    if (buffer[components.pathname_start] != '/') {
-      ada_log("url_aggregator::validate missing / at the path \n",
-              to_diagram());
-      return false;
-    }
-  }
-  if (components.search_start != url_components::omitted) {
-    if (buffer[components.search_start] != '?') {
-      ada_log("url_aggregator::validate missing ? at the search \n",
-              to_diagram());
-      return false;
-    }
-  }
-  if (components.hash_start != url_components::omitted) {
-    if (buffer[components.hash_start] != '#') {
-      ada_log("url_aggregator::validate missing # at the hash \n",
-              to_diagram());
-      return false;
-    }
-  }
-
-  return true;
-}
-
 void url_aggregator::delete_dash_dot() {
   ada_log("url_aggregator::delete_dash_dot");
   ADA_ASSERT_TRUE(validate());
@@ -1601,15 +1592,20 @@ inline void url_aggregator::consume_prepared_path(std::string_view input) {
     // Note: input cannot be empty, it must at least contain one character ('.')
     // Note: we know that '\' is not present.
     if (input[0] != '.') {
-      size_t slashdot = input.find("/.");
-      if (slashdot == std::string_view::npos) {  // common case
-        trivial_path = true;
-      } else {  // uncommon
-        // only three cases matter: /./, /.. or a final /
-        trivial_path =
-            !(slashdot + 2 == input.size() || input[slashdot + 2] == '.' ||
-              input[slashdot + 2] == '/');
+      size_t slashdot = 0;
+      bool dot_is_file = true;
+      for (;;) {
+        slashdot = input.find("/.", slashdot);
+        if (slashdot == std::string_view::npos) {  // common case
+          break;
+        } else {  // uncommon
+          // only three cases matter: /./, /.. or a final /
+          slashdot += 2;
+          dot_is_file &= !(slashdot == input.size() || input[slashdot] == '.' ||
+                           input[slashdot] == '/');
+        }
       }
+      trivial_path = dot_is_file;
     }
   }
   if (trivial_path && is_at_path()) {
@@ -1684,7 +1680,6 @@ inline void url_aggregator::consume_prepared_path(std::string_view input) {
     ada_log("parse_path slow");
     // we have reached the general case
     bool needs_percent_encoding = (accumulator & 1);
-    std::string path_buffer_tmp;
     do {
       size_t location = (special && (accumulator & 2))
                             ? input.find_first_of("/\\")
@@ -1694,39 +1689,37 @@ inline void url_aggregator::consume_prepared_path(std::string_view input) {
         path_view.remove_suffix(path_view.size() - location);
         input.remove_prefix(location + 1);
       }
-      // path_buffer is either path_view or it might point at a percent encoded
-      // temporary string.
-      std::string_view path_buffer =
-          (needs_percent_encoding &&
-           ada::unicode::percent_encode<false>(
-               path_view, character_sets::PATH_PERCENT_ENCODE, path_buffer_tmp))
-              ? path_buffer_tmp
-              : path_view;
-      if (unicode::is_double_dot_path_segment(path_buffer)) {
-        if ((helpers::shorten_path(path, type) || special) &&
-            location == std::string_view::npos) {
+      // Path encoding preserves dots and percent signs, so normalize first.
+      if (unicode::is_double_dot_path_segment(path_view)) {
+        helpers::shorten_path(path, type);
+        if (location == std::string_view::npos) {
           path += '/';
         }
-      } else if (unicode::is_single_dot_path_segment(path_buffer) &&
+      } else if (unicode::is_single_dot_path_segment(path_view) &&
                  (location == std::string_view::npos)) {
         path += '/';
       }
-      // Otherwise, if path_buffer is not a single-dot path segment, then:
-      else if (!unicode::is_single_dot_path_segment(path_buffer)) {
-        // If url's scheme is "file", url's path is empty, and path_buffer is a
+      // Otherwise, if path_view is not a single-dot path segment, then:
+      else if (!unicode::is_single_dot_path_segment(path_view)) {
+        // If url's scheme is "file", url's path is empty, and path_view is a
         // Windows drive letter, then replace the second code point in
-        // path_buffer with U+003A (:).
+        // path_view with U+003A (:).
         if (type == ada::scheme::type::FILE && path.empty() &&
-            checkers::is_windows_drive_letter(path_buffer)) {
+            path_view.size() == 2 &&
+            checkers::is_windows_drive_letter(path_view)) {
           path += '/';
-          path += path_buffer[0];
+          path += path_view[0];
           path += ':';
-          path_buffer.remove_prefix(2);
-          path.append(path_buffer);
+          path_view.remove_prefix(2);
+          path.append(path_view);
         } else {
-          // Append path_buffer to url's path.
+          // Append encoded bytes directly to the pathname.
           path += '/';
-          path.append(path_buffer);
+          if (!needs_percent_encoding ||
+              !ada::unicode::percent_encode<true>(
+                  path_view, character_sets::PATH_PERCENT_ENCODE, path)) {
+            path.append(path_view);
+          }
         }
       }
       if (location == std::string_view::npos) {

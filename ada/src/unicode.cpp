@@ -1,18 +1,36 @@
-#include "ada.h"
-#include "ada/character_sets-inl.h"
-#include "ada/common_defs.h"
 #include "ada/unicode.h"
+
+#include "ada/character_sets-inl.h"
+#include "ada/character_sets.h"
+#include "ada/common_defs.h"
+#include "ada/log.h"
 
 ADA_PUSH_DISABLE_ALL_WARNINGS
 #include "ada_idna.cpp"
 ADA_POP_DISABLE_WARNINGS
 
 #include <algorithm>
-#if ADA_NEON
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#if ADA_SSSE3
+#include <tmmintrin.h>
+#elif ADA_NEON
 #include <arm_neon.h>
 #elif ADA_SSE2
 #include <emmintrin.h>
+#elif ADA_LSX
+#include <lsxintrin.h>
+#elif ADA_RVV
+#include <riscv_vector.h>
 #endif
+
+#include <ranges>
 
 namespace ada::unicode {
 
@@ -49,13 +67,44 @@ constexpr bool to_lower_ascii(char* input, size_t length) noexcept {
   }
   return non_ascii == 0;
 }
-#if ADA_NEON
+#if ADA_SSSE3
 ada_really_inline bool has_tabs_or_newline(
     std::string_view user_input) noexcept {
   // first check for short strings in which case we do it naively.
   if (user_input.size() < 16) {  // slow path
-    return std::any_of(user_input.begin(), user_input.end(),
-                       is_tabs_or_newline);
+    return std::ranges::any_of(user_input, is_tabs_or_newline);
+  }
+  // fast path for long strings (expected to be common)
+  // Using SSSE3's _mm_shuffle_epi8 for table lookup (same approach as NEON)
+  size_t i = 0;
+  // Lookup table where positions 9, 10, 13 contain their own values
+  // Everything else is set to 1 so it won't match
+  const __m128i rnt =
+      _mm_setr_epi8(1, 0, 0, 0, 0, 0, 0, 0, 0, 9, 10, 0, 0, 13, 0, 0);
+  __m128i running = _mm_setzero_si128();
+  for (; i + 15 < user_input.size(); i += 16) {
+    __m128i word = _mm_loadu_si128((const __m128i*)(user_input.data() + i));
+    // Shuffle the lookup table using input bytes as indices
+    __m128i shuffled = _mm_shuffle_epi8(rnt, word);
+    // Compare: if shuffled value matches input, we found \t, \n, or \r
+    __m128i matches = _mm_cmpeq_epi8(shuffled, word);
+    running = _mm_or_si128(running, matches);
+  }
+  if (i < user_input.size()) {
+    __m128i word = _mm_loadu_si128(
+        (const __m128i*)(user_input.data() + user_input.length() - 16));
+    __m128i shuffled = _mm_shuffle_epi8(rnt, word);
+    __m128i matches = _mm_cmpeq_epi8(shuffled, word);
+    running = _mm_or_si128(running, matches);
+  }
+  return _mm_movemask_epi8(running) != 0;
+}
+#elif ADA_NEON
+ada_really_inline bool has_tabs_or_newline(
+    std::string_view user_input) noexcept {
+  // first check for short strings in which case we do it naively.
+  if (user_input.size() < 16) {  // slow path
+    return std::ranges::any_of(user_input, is_tabs_or_newline);
   }
   // fast path for long strings (expected to be common)
   size_t i = 0;
@@ -86,15 +135,23 @@ ada_really_inline bool has_tabs_or_newline(
         vld1q_u8((const uint8_t*)user_input.data() + user_input.length() - 16);
     running = vorrq_u8(running, vceqq_u8(vqtbl1q_u8(rnt, word), word));
   }
-  return vmaxvq_u32(vreinterpretq_u32_u8(running)) != 0;
+  // `running` accumulates comparison results, so every lane is 0x00 or 0xFF:
+  // narrowing to four bits per lane and testing against zero is cheaper than a
+  // horizontal maximum. The double compare (ADA_NEON_SAFE_ZERO_CHECK set to 0)
+  // avoids a GPR transfer but is incorrect if flush-to-zero is enabled.
+  uint8x8_t narrowed = vshrn_n_u16(vreinterpretq_u16_u8(running), 4);
+#if ADA_NEON_SAFE_ZERO_CHECK
+  return vget_lane_u64(vreinterpret_u64_u8(narrowed), 0) != 0;
+#else
+  return vdupd_lane_f64(vreinterpret_f64_u8(narrowed), 0) != 0.0;
+#endif
 }
 #elif ADA_SSE2
 ada_really_inline bool has_tabs_or_newline(
     std::string_view user_input) noexcept {
   // first check for short strings in which case we do it naively.
   if (user_input.size() < 16) {  // slow path
-    return std::any_of(user_input.begin(), user_input.end(),
-                       is_tabs_or_newline);
+    return std::ranges::any_of(user_input, is_tabs_or_newline);
   }
   // fast path for long strings (expected to be common)
   size_t i = 0;
@@ -119,6 +176,54 @@ ada_really_inline bool has_tabs_or_newline(
         _mm_cmpeq_epi8(word, mask3));
   }
   return _mm_movemask_epi8(running) != 0;
+}
+#elif ADA_LSX
+ada_really_inline bool has_tabs_or_newline(
+    std::string_view user_input) noexcept {
+  // first check for short strings in which case we do it naively.
+  if (user_input.size() < 16) {  // slow path
+    return std::ranges::any_of(user_input, is_tabs_or_newline);
+  }
+  // fast path for long strings (expected to be common)
+  size_t i = 0;
+  const __m128i mask1 = __lsx_vrepli_b('\r');
+  const __m128i mask2 = __lsx_vrepli_b('\n');
+  const __m128i mask3 = __lsx_vrepli_b('\t');
+  // If we supported SSSE3, we could use the algorithm that we use for NEON.
+  __m128i running{0};
+  for (; i + 15 < user_input.size(); i += 16) {
+    __m128i word = __lsx_vld((const __m128i*)(user_input.data() + i), 0);
+    running = __lsx_vor_v(
+        __lsx_vor_v(running, __lsx_vor_v(__lsx_vseq_b(word, mask1),
+                                         __lsx_vseq_b(word, mask2))),
+        __lsx_vseq_b(word, mask3));
+  }
+  if (i < user_input.size()) {
+    __m128i word = __lsx_vld(
+        (const __m128i*)(user_input.data() + user_input.length() - 16), 0);
+    running = __lsx_vor_v(
+        __lsx_vor_v(running, __lsx_vor_v(__lsx_vseq_b(word, mask1),
+                                         __lsx_vseq_b(word, mask2))),
+        __lsx_vseq_b(word, mask3));
+  }
+  if (__lsx_bz_v(running)) return false;
+  return true;
+}
+#elif ADA_RVV
+ada_really_inline bool has_tabs_or_newline(
+    std::string_view user_input) noexcept {
+  uint8_t* src = (uint8_t*)user_input.data();
+  for (size_t vl, n = user_input.size(); n > 0; n -= vl, src += vl) {
+    vl = __riscv_vsetvl_e8m1(n);
+    vuint8m1_t v = __riscv_vle8_v_u8m1(src, vl);
+    vbool8_t m1 = __riscv_vmseq(v, '\r', vl);
+    vbool8_t m2 = __riscv_vmseq(v, '\n', vl);
+    vbool8_t m3 = __riscv_vmseq(v, '\t', vl);
+    vbool8_t m = __riscv_vmor(__riscv_vmor(m1, m2, vl), m3, vl);
+    long idx = __riscv_vfirst(m, vl);
+    if (idx >= 0) return true;
+  }
+  return false;
 }
 #else
 ada_really_inline bool has_tabs_or_newline(
@@ -156,7 +261,7 @@ ada_really_inline bool has_tabs_or_newline(
 // U+003F (?), U+0040 (@), U+005B ([), U+005C (\), U+005D (]), U+005E (^), or
 // U+007C (|).
 constexpr static std::array<uint8_t, 256> is_forbidden_host_code_point_table =
-    []() constexpr {
+    []() consteval {
       std::array<uint8_t, 256> result{};
       for (uint8_t c : {'\0', '\x09', '\x0a', '\x0d', ' ', '#', '/', ':', '<',
                         '>', '?', '@', '[', '\\', ']', '^', '|'}) {
@@ -171,7 +276,7 @@ ada_really_inline constexpr bool is_forbidden_host_code_point(
 }
 
 constexpr static std::array<uint8_t, 256> is_forbidden_domain_code_point_table =
-    []() constexpr {
+    []() consteval {
       std::array<uint8_t, 256> result{};
       for (uint8_t c : {'\0', '\x09', '\x0a', '\x0d', ' ', '#', '/', ':', '<',
                         '>', '?', '@', '[', '\\', ']', '^', '|', '%'}) {
@@ -180,7 +285,7 @@ constexpr static std::array<uint8_t, 256> is_forbidden_domain_code_point_table =
       for (uint8_t c = 0; c <= 32; c++) {
         result[c] = true;
       }
-      for (size_t c = 127; c < 255; c++) {
+      for (size_t c = 127; c < 256; c++) {
         result[c] = true;
       }
       return result;
@@ -210,7 +315,7 @@ ada_really_inline constexpr bool contains_forbidden_domain_code_point(
 }
 
 constexpr static std::array<uint8_t, 256>
-    is_forbidden_domain_code_point_table_or_upper = []() constexpr {
+    is_forbidden_domain_code_point_table_or_upper = []() consteval {
       std::array<uint8_t, 256> result{};
       for (uint8_t c : {'\0', '\x09', '\x0a', '\x0d', ' ', '#', '/', ':', '<',
                         '>', '?', '@', '[', '\\', ']', '^', '|', '%'}) {
@@ -222,7 +327,7 @@ constexpr static std::array<uint8_t, 256>
       for (uint8_t c = 0; c <= 32; c++) {
         result[c] = 1;
       }
-      for (size_t c = 127; c < 255; c++) {
+      for (size_t c = 127; c < 256; c++) {
         result[c] = 1;
       }
       return result;
@@ -251,7 +356,7 @@ contains_forbidden_domain_code_point_or_upper(const char* input,
 }
 
 // std::isalnum(c) || c == '+' || c == '-' || c == '.') is true for
-constexpr static std::array<bool, 256> is_alnum_plus_table = []() constexpr {
+constexpr static std::array<bool, 256> is_alnum_plus_table = []() consteval {
   std::array<bool, 256> result{};
   for (size_t c = 0; c < 256; c++) {
     result[c] = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') ||
@@ -272,6 +377,17 @@ ada_really_inline constexpr bool is_ascii_hex_digit(const char c) noexcept {
          (c >= 'a' && c <= 'f');
 }
 
+ada_really_inline constexpr bool is_ascii_digit(const char c) noexcept {
+  // An ASCII digit is a code point in the range U+0030 (0) to U+0039 (9),
+  // inclusive.
+  return (c >= '0' && c <= '9');
+}
+
+ada_really_inline constexpr bool is_ascii(const char32_t c) noexcept {
+  // If code point is between U+0000 and U+007F inclusive, then return true.
+  return c <= 0x7F;
+}
+
 ada_really_inline constexpr bool is_c0_control_or_space(const char c) noexcept {
   return (unsigned char)c <= ' ';
 }
@@ -284,7 +400,7 @@ ada_really_inline constexpr bool is_ascii_tab_or_newline(
 constexpr std::string_view table_is_double_dot_path_segment[] = {
     "..", "%2e.", ".%2e", "%2e%2e"};
 
-ada_really_inline ada_constexpr bool is_double_dot_path_segment(
+ada_really_inline constexpr bool is_double_dot_path_segment(
     std::string_view input) noexcept {
   // This will catch most cases:
   // The length must be 2,4 or 6.
@@ -356,40 +472,143 @@ std::string percent_decode(const std::string_view input, size_t first_percent) {
   if (first_percent == std::string_view::npos) {
     return std::string(input);
   }
-  std::string dest;
-  dest.reserve(input.length());
-  dest.append(input.substr(0, first_percent));
-  const char* pointer = input.data() + first_percent;
-  const char* end = input.data() + input.size();
-  // Optimization opportunity: if the following code gets
-  // called often, it can be optimized quite a bit.
-  while (pointer < end) {
-    const char ch = pointer[0];
-    size_t remaining = end - pointer - 1;
-    if (ch != '%' || remaining < 2 ||
-        (  // ch == '%' && // It is unnecessary to check that ch == '%'.
-            (!is_ascii_hex_digit(pointer[1]) ||
-             !is_ascii_hex_digit(pointer[2])))) {
-      dest += ch;
-      pointer++;
-      continue;
+
+  // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
+  const char* const src = input.data();
+  const char* const end = src + input.size();
+
+  // Decoding never grows the string, so a single pre-sized buffer written via
+  // bulk memcpy of the plain runs (then shrunk to the final length) avoids the
+  // byte-at-a-time appends of the naive version.
+  std::string out(input.size(), '\0');
+  char* d = out.data();
+  char* const d0 = d;
+
+  std::memcpy(d, src, first_percent);
+  d += first_percent;
+
+  const char* p = src + first_percent;
+  while (p < end) {
+    if (*p == '%') {
+      // Decode runs of valid %XX tightly (common for nested/encoded URLs).
+      while (p + 2 < end && *p == '%') {
+        if (!is_ascii_hex_digit(p[1]) || !is_ascii_hex_digit(p[2])) {
+          break;
+        }
+        *d++ = static_cast<char>(convert_hex_to_binary(p[1]) * 16 +
+                                 convert_hex_to_binary(p[2]));
+        p += 3;
+      }
+      if (p < end && *p == '%') {
+        // Not a valid escape (too few chars left or bad hex): copy '%'
+        // literally and keep scanning after it.
+        *d++ = *p++;
+      }
     } else {
-      unsigned a = convert_hex_to_binary(pointer[1]);
-      unsigned b = convert_hex_to_binary(pointer[2]);
-      char c = static_cast<char>(a * 16 + b);
-      dest += c;
-      pointer += 3;
+      const char* q = static_cast<const char*>(
+          std::memchr(p, '%', static_cast<size_t>(end - p)));
+      const char* run_end = q ? q : end;
+      const size_t n = static_cast<size_t>(run_end - p);
+      std::memcpy(d, p, n);
+      d += n;
+      p = run_end;
     }
   }
-  return dest;
+
+  out.resize(static_cast<size_t>(d - d0));
+  return out;
 }
+
+// 0..15 for hex digits, 0xFF otherwise - validate and decode with two loads.
+constexpr static std::array<uint8_t, 256> unhex_table = []() consteval {
+  std::array<uint8_t, 256> t{};
+  for (size_t i = 0; i < 256; ++i) {
+    t[i] = 0xFF;
+  }
+  for (uint8_t i = 0; i < 10; ++i) {
+    t[static_cast<size_t>('0') + i] = i;
+  }
+  for (uint8_t i = 0; i < 6; ++i) {
+    t[static_cast<size_t>('A') + i] = static_cast<uint8_t>(10 + i);
+    t[static_cast<size_t>('a') + i] = static_cast<uint8_t>(10 + i);
+  }
+  return t;
+}();
+
+std::string form_urlencoded_decode(const std::string_view input) {
+  const size_t len = input.size();
+  if (len == 0) [[unlikely]] {
+    return {};
+  }
+
+  // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
+  const char* const src = input.data();
+  const char* const end = src + len;
+  const char* p = src;
+
+  // Advance over the untransformed prefix.
+  while (p < end && *p != '+' && *p != '%') {
+    ++p;
+  }
+  if (p == end) {
+    return std::string(input);
+  }
+
+  // Output is always at most as long as the input: write into a single
+  // pre-sized buffer, then shrink to the final length.
+  std::string out(len, '\0');
+  char* d = out.data();
+  char* const d0 = d;
+
+  const size_t prefix = static_cast<size_t>(p - src);
+  std::memcpy(d, src, prefix);
+  d += prefix;
+
+  while (p < end) {
+    const char c = *p;
+    if (c == '+') {
+      *d++ = ' ';
+      ++p;
+    } else if (c == '%') {
+      // Decode runs of valid %XX tightly (common for nested URL query values).
+      while (p + 2 < end && *p == '%') {
+        const uint8_t hi = unhex_table[static_cast<uint8_t>(p[1])];
+        const uint8_t lo = unhex_table[static_cast<uint8_t>(p[2])];
+        if ((hi | lo) >= 16) {
+          break;
+        }
+        *d++ = static_cast<char>((hi << 4) | lo);
+        p += 3;
+      }
+      if (p < end && *p == '%') {
+        // Invalid escape: copy '%' literally and continue.
+        *d++ = *p++;
+      }
+    } else {
+      // Copy a plain run until the next '+' or '%'.
+      const char* start = p;
+      ++p;
+      while (p < end && *p != '+' && *p != '%') {
+        ++p;
+      }
+      const size_t n = static_cast<size_t>(p - start);
+      std::memcpy(d, start, n);
+      d += n;
+    }
+  }
+
+  out.resize(static_cast<size_t>(d - d0));
+  return out;
+}
+
+void percent_encode_suffix(const char* p, const char* end,
+                           const uint8_t character_set[], std::string& out);
 
 std::string percent_encode(const std::string_view input,
                            const uint8_t character_set[]) {
-  auto pointer =
-      std::find_if(input.begin(), input.end(), [character_set](const char c) {
-        return character_sets::bit_at(character_set, c);
-      });
+  auto pointer = std::ranges::find_if(input, [character_set](const char c) {
+    return character_sets::bit_at(character_set, c);
+  });
   // Optimization: Don't iterate if percent encode is not required
   if (pointer == input.end()) {
     return std::string(input);
@@ -399,15 +618,18 @@ std::string percent_encode(const std::string_view input,
   result.reserve(input.length());  // in the worst case, percent encoding might
                                    // produce 3 characters.
   result.append(input.substr(0, std::distance(input.begin(), pointer)));
-
-  for (; pointer != input.end(); pointer++) {
-    if (character_sets::bit_at(character_set, *pointer)) {
-      result.append(character_sets::hex + uint8_t(*pointer) * 4, 3);
-    } else {
-      result += *pointer;
+  if (static_cast<size_t>(input.end() - pointer) >= 48) {
+    percent_encode_suffix(&*pointer, input.data() + input.size(), character_set,
+                          result);
+  } else {
+    for (; pointer != input.end(); pointer++) {
+      if (character_sets::bit_at(character_set, *pointer)) {
+        result.append(character_sets::hex + uint8_t(*pointer) * 4, 3);
+      } else {
+        result += *pointer;
+      }
     }
   }
-
   return result;
 }
 
@@ -416,10 +638,9 @@ bool percent_encode(const std::string_view input, const uint8_t character_set[],
                     std::string& out) {
   ada_log("percent_encode ", input, " to output string while ",
           append ? "appending" : "overwriting");
-  auto pointer =
-      std::find_if(input.begin(), input.end(), [character_set](const char c) {
-        return character_sets::bit_at(character_set, c);
-      });
+  auto pointer = std::ranges::find_if(input, [character_set](const char c) {
+    return character_sets::bit_at(character_set, c);
+  });
   ada_log("percent_encode done checking, moved to ",
           std::distance(input.begin(), pointer));
 
@@ -428,11 +649,12 @@ bool percent_encode(const std::string_view input, const uint8_t character_set[],
     ada_log("percent_encode encoding not needed.");
     return false;
   }
-  if (!append) {
+  if constexpr (!append) {
     out.clear();
   }
   ada_log("percent_encode appending ", std::distance(input.begin(), pointer),
           " bytes");
+  // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
   out.append(input.data(), std::distance(input.begin(), pointer));
   ada_log("percent_encode processing ", std::distance(pointer, input.end()),
           " bytes");
@@ -445,6 +667,13 @@ bool percent_encode(const std::string_view input, const uint8_t character_set[],
   }
   return true;
 }
+
+template bool percent_encode<true>(std::string_view input,
+                                   const uint8_t character_set[],
+                                   std::string& out);
+template bool percent_encode<false>(std::string_view input,
+                                    const uint8_t character_set[],
+                                    std::string& out);
 
 bool to_ascii(std::optional<std::string>& out, const std::string_view plain,
               size_t first_percent) {
@@ -467,13 +696,19 @@ bool to_ascii(std::optional<std::string>& out, const std::string_view plain,
 std::string percent_encode(const std::string_view input,
                            const uint8_t character_set[], size_t index) {
   std::string out;
+  // NOLINTNEXTLINE(bugprone-suspicious-stringview-data-usage)
   out.append(input.data(), index);
   auto pointer = input.begin() + index;
-  for (; pointer != input.end(); pointer++) {
-    if (character_sets::bit_at(character_set, *pointer)) {
-      out.append(character_sets::hex + uint8_t(*pointer) * 4, 3);
-    } else {
-      out += *pointer;
+  if (static_cast<size_t>(input.end() - pointer) >= 48) {
+    percent_encode_suffix(&*pointer, input.data() + input.size(), character_set,
+                          out);
+  } else {
+    for (; pointer != input.end(); pointer++) {
+      if (character_sets::bit_at(character_set, *pointer)) {
+        out.append(character_sets::hex + uint8_t(*pointer) * 4, 3);
+      } else {
+        out += *pointer;
+      }
     }
   }
   return out;

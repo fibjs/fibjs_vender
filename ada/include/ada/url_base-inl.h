@@ -5,15 +5,11 @@
 #ifndef ADA_URL_BASE_INL_H
 #define ADA_URL_BASE_INL_H
 
-#include "ada/url_aggregator.h"
-#include "ada/url_components.h"
 #include "ada/scheme.h"
-#include "ada/scheme-inl.h"
-#include "ada/log.h"
 #include "ada/checkers.h"
 #include "ada/url.h"
 
-#include <optional>
+#include <cstdint>
 #include <string>
 #if ADA_REGULAR_VISUAL_STUDIO
 #include <intrin.h>
@@ -21,7 +17,8 @@
 
 namespace ada {
 
-[[nodiscard]] ada_really_inline bool url_base::is_special() const noexcept {
+[[nodiscard]] ada_really_inline constexpr bool url_base::is_special()
+    const noexcept {
   return type != ada::scheme::NOT_SPECIAL;
 }
 

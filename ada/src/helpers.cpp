@@ -1,12 +1,22 @@
-#include "ada.h"
-#include "ada/checkers-inl.h"
-#include "ada/common_defs.h"  // make sure ADA_IS_BIG_ENDIAN gets defined.
-#include "ada/scheme.h"
-
-#include <algorithm>
-#include <charconv>
+#include <array>
+#include <cstdint>
 #include <cstring>
+#include <optional>
 #include <sstream>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include "ada/checkers-inl.h"
+#include "ada/common_defs.h"
+#include "ada/helpers.h"
+#include "ada/scheme.h"
+#include "ada/state.h"
+#include "ada/unicode.h"
+
+#if ADA_SSSE3
+#include <tmmintrin.h>
+#endif
 
 namespace ada::helpers {
 
@@ -96,15 +106,12 @@ ada_really_inline std::optional<std::string_view> prune_hash(
   return hash;
 }
 
-ada_really_inline bool shorten_path(std::string& path,
-                                    ada::scheme::type type) noexcept {
-  size_t first_delimiter = path.find_first_of('/', 1);
-
+ada_really_inline bool shorten_path(std::string& path, ada::scheme::type type) {
   // Let path be url's path.
   // If url's scheme is "file", path's size is 1, and path[0] is a normalized
   // Windows drive letter, then return.
   if (type == ada::scheme::type::FILE &&
-      first_delimiter == std::string_view::npos && !path.empty()) {
+      path.find('/', 1) == std::string_view::npos && !path.empty()) {
     if (checkers::is_normalized_windows_drive_letter(
             helpers::substring(path, 1))) {
       return false;
@@ -122,14 +129,12 @@ ada_really_inline bool shorten_path(std::string& path,
 }
 
 ada_really_inline bool shorten_path(std::string_view& path,
-                                    ada::scheme::type type) noexcept {
-  size_t first_delimiter = path.find_first_of('/', 1);
-
+                                    ada::scheme::type type) {
   // Let path be url's path.
   // If url's scheme is "file", path's size is 1, and path[0] is a normalized
   // Windows drive letter, then return.
   if (type == ada::scheme::type::FILE &&
-      first_delimiter == std::string_view::npos && !path.empty()) {
+      path.find('/', 1) == std::string_view::npos && !path.empty()) {
     if (checkers::is_normalized_windows_drive_letter(
             helpers::substring(path, 1))) {
       return false;
@@ -148,19 +153,19 @@ ada_really_inline bool shorten_path(std::string_view& path,
   return false;
 }
 
-ada_really_inline void remove_ascii_tab_or_newline(
-    std::string& input) noexcept {
-  // if this ever becomes a performance issue, we could use an approach similar
-  // to has_tabs_or_newline
-  input.erase(std::remove_if(input.begin(), input.end(),
-                             [](char c) {
-                               return ada::unicode::is_ascii_tab_or_newline(c);
-                             }),
-              input.end());
+ada_really_inline void remove_ascii_tab_or_newline(std::string& input) {
+  // Fast path: inputs with no tab/newline (the common case) avoid the
+  // per-character erase_if scan. has_tabs_or_newline uses SIMD for inputs
+  // >= 16 bytes, making this check much cheaper than erase_if's scalar
+  // predicate walk when there is nothing to remove.
+  if (!ada::unicode::has_tabs_or_newline(input)) {
+    return;
+  }
+  std::erase_if(input, ada::unicode::is_ascii_tab_or_newline);
 }
 
-ada_really_inline std::string_view substring(std::string_view input,
-                                             size_t pos) noexcept {
+ada_really_inline constexpr std::string_view substring(std::string_view input,
+                                                       size_t pos) {
   ADA_ASSERT_TRUE(pos <= input.size());
   // The following is safer but unneeded if we have the above line:
   // return pos > input.size() ? std::string_view() : input.substr(pos);
@@ -186,10 +191,111 @@ ada_really_inline int trailing_zeroes(uint32_t input_num) noexcept {
 #endif  // ADA_REGULAR_VISUAL_STUDIO
 }
 
+#if ADA_NEON
+// computes the number of trailing zeroes of a 64-bit word
+// this is a private inline function only defined in this source file.
+ada_really_inline int trailing_zeroes64(uint64_t input_num) noexcept {
+#ifdef ADA_REGULAR_VISUAL_STUDIO
+  unsigned long ret;
+  _BitScanForward64(&ret, input_num);
+  return (int)ret;
+#else   // ADA_REGULAR_VISUAL_STUDIO
+  return __builtin_ctzll(input_num);
+#endif  // ADA_REGULAR_VISUAL_STUDIO
+}
+
+// Given a NEON register whose lanes are all either 0x00 or 0xFF (i.e., the
+// result of a comparison), produce a 64-bit value with four bits set per
+// matching input byte, and zero bits elsewhere. Narrowing by four bits per
+// 16-bit lane is cheaper than materializing a 16-bit bitmask.
+//
+// With ADA_NEON_SAFE_ZERO_CHECK set to 0, the "any match?" test instead
+// treats the nibble mask as an IEEE 754 double and compares it against zero,
+// avoiding a transfer to a general-purpose register on the common no-match
+// path. Negative zero cannot occur (each byte is 0x00, 0x0F, 0xF0 or 0xFF),
+// but a mask with only low bits set is a denormal: if flush-to-zero is
+// enabled, those compare equal to 0.0. Do not use this on arbitrary vectors.
+ada_really_inline uint8x8_t to_nibble_mask(uint8x16_t comparison) noexcept {
+  return vshrn_n_u16(vreinterpretq_u16_u8(comparison), 4);
+}
+
+ada_really_inline bool any_set(uint8x8_t nibble_mask) noexcept {
+#if ADA_NEON_SAFE_ZERO_CHECK
+  return vget_lane_u64(vreinterpret_u64_u8(nibble_mask), 0) != 0;
+#else
+  return vdupd_lane_f64(vreinterpret_f64_u8(nibble_mask), 0) != 0.0;
+#endif
+}
+
+// index of the first matching byte; only meaningful when any_set is true.
+ada_really_inline size_t first_set(uint8x8_t nibble_mask) noexcept {
+  return size_t(trailing_zeroes64(
+             vget_lane_u64(vreinterpret_u64_u8(nibble_mask), 0))) >>
+         2;
+}
+#endif  // ADA_NEON
+
 // starting at index location, this finds the next location of a character
 // :, /, \\, ? or [. If none is found, view.size() is returned.
 // For use within get_host_delimiter_location.
-#if ADA_NEON
+#if ADA_SSSE3
+ada_really_inline size_t find_next_host_delimiter_special(
+    std::string_view view, size_t location) noexcept {
+  // first check for short strings in which case we do it naively.
+  if (view.size() - location < 16) {  // slow path
+    for (size_t i = location; i < view.size(); i++) {
+      if (view[i] == ':' || view[i] == '/' || view[i] == '\\' ||
+          view[i] == '?' || view[i] == '[') {
+        return i;
+      }
+    }
+    return size_t(view.size());
+  }
+  // fast path for long strings (expected to be common)
+  // Using SSSE3's _mm_shuffle_epi8 for table lookup (same approach as NEON)
+  size_t i = location;
+  const __m128i low_mask =
+      _mm_setr_epi8(0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                    0x01, 0x04, 0x04, 0x00, 0x00, 0x03);
+  const __m128i high_mask =
+      _mm_setr_epi8(0x00, 0x00, 0x02, 0x01, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00,
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00);
+  const __m128i fmask = _mm_set1_epi8(0xf);
+  const __m128i zero = _mm_setzero_si128();
+  for (; i + 15 < view.size(); i += 16) {
+    __m128i word = _mm_loadu_si128((const __m128i*)(view.data() + i));
+    __m128i lowpart = _mm_shuffle_epi8(low_mask, _mm_and_si128(word, fmask));
+    __m128i highpart = _mm_shuffle_epi8(
+        high_mask, _mm_and_si128(_mm_srli_epi16(word, 4), fmask));
+    __m128i classify = _mm_and_si128(lowpart, highpart);
+    __m128i is_zero = _mm_cmpeq_epi8(classify, zero);
+    // _mm_movemask_epi8 returns a 16-bit mask in bits 0-15, with bits 16-31
+    // zero. After NOT (~), bits 16-31 become 1. We must mask to 16 bits to
+    // avoid false positives.
+    int mask = ~_mm_movemask_epi8(is_zero) & 0xFFFF;
+    if (mask != 0) {
+      return i + trailing_zeroes(static_cast<uint32_t>(mask));
+    }
+  }
+  if (i < view.size()) {
+    __m128i word =
+        _mm_loadu_si128((const __m128i*)(view.data() + view.length() - 16));
+    __m128i lowpart = _mm_shuffle_epi8(low_mask, _mm_and_si128(word, fmask));
+    __m128i highpart = _mm_shuffle_epi8(
+        high_mask, _mm_and_si128(_mm_srli_epi16(word, 4), fmask));
+    __m128i classify = _mm_and_si128(lowpart, highpart);
+    __m128i is_zero = _mm_cmpeq_epi8(classify, zero);
+    // _mm_movemask_epi8 returns a 16-bit mask in bits 0-15, with bits 16-31
+    // zero. After NOT (~), bits 16-31 become 1. We must mask to 16 bits to
+    // avoid false positives.
+    int mask = ~_mm_movemask_epi8(is_zero) & 0xFFFF;
+    if (mask != 0) {
+      return view.length() - 16 + trailing_zeroes(static_cast<uint32_t>(mask));
+    }
+  }
+  return size_t(view.size());
+}
+#elif ADA_NEON
 // The ada_make_uint8x16_t macro is necessary because Visual Studio does not
 // support direct initialization of uint8x16_t. See
 // https://developercommunity.visualstudio.com/t/error-C2078:-too-many-initializers-whe/402911?q=backend+neon
@@ -215,17 +321,6 @@ ada_really_inline size_t find_next_host_delimiter_special(
     }
     return size_t(view.size());
   }
-  auto to_bitmask = [](uint8x16_t input) -> uint16_t {
-    uint8x16_t bit_mask =
-        ada_make_uint8x16_t(0x01, 0x02, 0x4, 0x8, 0x10, 0x20, 0x40, 0x80, 0x01,
-                            0x02, 0x4, 0x8, 0x10, 0x20, 0x40, 0x80);
-    uint8x16_t minput = vandq_u8(input, bit_mask);
-    uint8x16_t tmp = vpaddq_u8(minput, minput);
-    tmp = vpaddq_u8(tmp, tmp);
-    tmp = vpaddq_u8(tmp, tmp);
-    return vgetq_lane_u16(vreinterpretq_u16_u8(tmp), 0);
-  };
-
   // fast path for long strings (expected to be common)
   size_t i = location;
   uint8x16_t low_mask =
@@ -235,16 +330,16 @@ ada_really_inline size_t find_next_host_delimiter_special(
       ada_make_uint8x16_t(0x00, 0x00, 0x02, 0x01, 0x00, 0x04, 0x00, 0x00, 0x00,
                           0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00);
   uint8x16_t fmask = vmovq_n_u8(0xf);
-  uint8x16_t zero{0};
   for (; i + 15 < view.size(); i += 16) {
     uint8x16_t word = vld1q_u8((const uint8_t*)view.data() + i);
     uint8x16_t lowpart = vqtbl1q_u8(low_mask, vandq_u8(word, fmask));
     uint8x16_t highpart = vqtbl1q_u8(high_mask, vshrq_n_u8(word, 4));
-    uint8x16_t classify = vandq_u8(lowpart, highpart);
-    if (vmaxvq_u32(vreinterpretq_u32_u8(classify)) != 0) {
-      uint8x16_t is_zero = vceqq_u8(classify, zero);
-      uint16_t is_non_zero = ~to_bitmask(is_zero);
-      return i + trailing_zeroes(is_non_zero);
+    // vtstq_u8 gives us 0xFF where (lowpart & highpart) is non-zero and 0x00
+    // elsewhere: unlike the plain AND, that is a proper comparison mask, which
+    // is what to_nibble_mask requires.
+    uint8x8_t matches = to_nibble_mask(vtstq_u8(lowpart, highpart));
+    if (any_set(matches)) {
+      return i + first_set(matches);
     }
   }
 
@@ -253,11 +348,9 @@ ada_really_inline size_t find_next_host_delimiter_special(
         vld1q_u8((const uint8_t*)view.data() + view.length() - 16);
     uint8x16_t lowpart = vqtbl1q_u8(low_mask, vandq_u8(word, fmask));
     uint8x16_t highpart = vqtbl1q_u8(high_mask, vshrq_n_u8(word, 4));
-    uint8x16_t classify = vandq_u8(lowpart, highpart);
-    if (vmaxvq_u32(vreinterpretq_u32_u8(classify)) != 0) {
-      uint8x16_t is_zero = vceqq_u8(classify, zero);
-      uint16_t is_non_zero = ~to_bitmask(is_zero);
-      return view.length() - 16 + trailing_zeroes(is_non_zero);
+    uint8x8_t matches = to_nibble_mask(vtstq_u8(lowpart, highpart));
+    if (any_set(matches)) {
+      return view.length() - 16 + first_set(matches);
     }
   }
   return size_t(view.size());
@@ -314,10 +407,98 @@ ada_really_inline size_t find_next_host_delimiter_special(
   }
   return size_t(view.length());
 }
+#elif ADA_LSX
+ada_really_inline size_t find_next_host_delimiter_special(
+    std::string_view view, size_t location) noexcept {
+  // first check for short strings in which case we do it naively.
+  if (view.size() - location < 16) {  // slow path
+    for (size_t i = location; i < view.size(); i++) {
+      if (view[i] == ':' || view[i] == '/' || view[i] == '\\' ||
+          view[i] == '?' || view[i] == '[') {
+        return i;
+      }
+    }
+    return size_t(view.size());
+  }
+  // fast path for long strings (expected to be common)
+  size_t i = location;
+  const __m128i mask1 = __lsx_vrepli_b(':');
+  const __m128i mask2 = __lsx_vrepli_b('/');
+  const __m128i mask3 = __lsx_vrepli_b('\\');
+  const __m128i mask4 = __lsx_vrepli_b('?');
+  const __m128i mask5 = __lsx_vrepli_b('[');
+
+  for (; i + 15 < view.size(); i += 16) {
+    __m128i word = __lsx_vld((const __m128i*)(view.data() + i), 0);
+    __m128i m1 = __lsx_vseq_b(word, mask1);
+    __m128i m2 = __lsx_vseq_b(word, mask2);
+    __m128i m3 = __lsx_vseq_b(word, mask3);
+    __m128i m4 = __lsx_vseq_b(word, mask4);
+    __m128i m5 = __lsx_vseq_b(word, mask5);
+    __m128i m =
+        __lsx_vor_v(__lsx_vor_v(__lsx_vor_v(m1, m2), __lsx_vor_v(m3, m4)), m5);
+    int mask = __lsx_vpickve2gr_hu(__lsx_vmsknz_b(m), 0);
+    if (mask != 0) {
+      return i + trailing_zeroes(mask);
+    }
+  }
+  if (i < view.size()) {
+    __m128i word =
+        __lsx_vld((const __m128i*)(view.data() + view.length() - 16), 0);
+    __m128i m1 = __lsx_vseq_b(word, mask1);
+    __m128i m2 = __lsx_vseq_b(word, mask2);
+    __m128i m3 = __lsx_vseq_b(word, mask3);
+    __m128i m4 = __lsx_vseq_b(word, mask4);
+    __m128i m5 = __lsx_vseq_b(word, mask5);
+    __m128i m =
+        __lsx_vor_v(__lsx_vor_v(__lsx_vor_v(m1, m2), __lsx_vor_v(m3, m4)), m5);
+    int mask = __lsx_vpickve2gr_hu(__lsx_vmsknz_b(m), 0);
+    if (mask != 0) {
+      return view.length() - 16 + trailing_zeroes(mask);
+    }
+  }
+  return size_t(view.length());
+}
+#elif ADA_RVV
+ada_really_inline size_t find_next_host_delimiter_special(
+    std::string_view view, size_t location) noexcept {
+  // The LUT approach was a bit slower on the SpacemiT X60, but I could see it
+  // being faster on future hardware.
+#if 0
+  // LUT generated using: s=":/\\?["; list(zip([((ord(c)>>2)&0xF)for c in s],s))
+  static const uint8_t tbl[16] = {
+    0xF, 0, 0, 0, 0, 0, '[', '\\', 0, 0, 0, '/', 0, 0, ':', '?'
+  };
+  vuint8m1_t vtbl = __riscv_vle8_v_u8m1(tbl, 16);
+#endif
+  uint8_t* src = (uint8_t*)view.data() + location;
+  for (size_t vl, n = view.size() - location; n > 0;
+       n -= vl, src += vl, location += vl) {
+    vl = __riscv_vsetvl_e8m1(n);
+    vuint8m1_t v = __riscv_vle8_v_u8m1(src, vl);
+#if 0
+    vuint8m1_t vidx = __riscv_vand(__riscv_vsrl(v, 2, vl), 0xF, vl);
+    vuint8m1_t vlut = __riscv_vrgather(vtbl, vidx, vl);
+    vbool8_t m = __riscv_vmseq(v, vlut, vl);
+#else
+    vbool8_t m1 = __riscv_vmseq(v, ':', vl);
+    vbool8_t m2 = __riscv_vmseq(v, '/', vl);
+    vbool8_t m3 = __riscv_vmseq(v, '?', vl);
+    vbool8_t m4 = __riscv_vmseq(v, '[', vl);
+    vbool8_t m5 = __riscv_vmseq(v, '\\', vl);
+    vbool8_t m = __riscv_vmor(
+        __riscv_vmor(__riscv_vmor(m1, m2, vl), __riscv_vmor(m3, m4, vl), vl),
+        m5, vl);
+#endif
+    long idx = __riscv_vfirst(m, vl);
+    if (idx >= 0) return location + idx;
+  }
+  return size_t(view.size());
+}
 #else
 // : / [ \\ ?
 static constexpr std::array<uint8_t, 256> special_host_delimiters =
-    []() constexpr {
+    []() consteval {
       std::array<uint8_t, 256> result{};
       for (int i : {':', '/', '[', '\\', '?'}) {
         result[i] = 1;
@@ -340,7 +521,7 @@ ada_really_inline size_t find_next_host_delimiter_special(
 // starting at index location, this finds the next location of a character
 // :, /, ? or [. If none is found, view.size() is returned.
 // For use within get_host_delimiter_location.
-#if ADA_NEON
+#if ADA_SSSE3
 ada_really_inline size_t find_next_host_delimiter(std::string_view view,
                                                   size_t location) noexcept {
   // first check for short strings in which case we do it naively.
@@ -353,17 +534,69 @@ ada_really_inline size_t find_next_host_delimiter(std::string_view view,
     }
     return size_t(view.size());
   }
-  auto to_bitmask = [](uint8x16_t input) -> uint16_t {
-    uint8x16_t bit_mask =
-        ada_make_uint8x16_t(0x01, 0x02, 0x4, 0x8, 0x10, 0x20, 0x40, 0x80, 0x01,
-                            0x02, 0x4, 0x8, 0x10, 0x20, 0x40, 0x80);
-    uint8x16_t minput = vandq_u8(input, bit_mask);
-    uint8x16_t tmp = vpaddq_u8(minput, minput);
-    tmp = vpaddq_u8(tmp, tmp);
-    tmp = vpaddq_u8(tmp, tmp);
-    return vgetq_lane_u16(vreinterpretq_u16_u8(tmp), 0);
-  };
+  // fast path for long strings (expected to be common)
+  size_t i = location;
+  // Lookup tables for bit classification:
+  // ':' (0x3A): low[0xA]=0x01, high[0x3]=0x01 -> match
+  // '/' (0x2F): low[0xF]=0x02, high[0x2]=0x02 -> match
+  // '?' (0x3F): low[0xF]=0x01, high[0x3]=0x01 -> match
+  // '[' (0x5B): low[0xB]=0x04, high[0x5]=0x04 -> match
+  const __m128i low_mask =
+      _mm_setr_epi8(0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                    0x01, 0x04, 0x00, 0x00, 0x00, 0x03);
+  const __m128i high_mask =
+      _mm_setr_epi8(0x00, 0x00, 0x02, 0x01, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00,
+                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00);
+  const __m128i fmask = _mm_set1_epi8(0xf);
+  const __m128i zero = _mm_setzero_si128();
 
+  for (; i + 15 < view.size(); i += 16) {
+    __m128i word = _mm_loadu_si128((const __m128i*)(view.data() + i));
+    __m128i lowpart = _mm_shuffle_epi8(low_mask, _mm_and_si128(word, fmask));
+    __m128i highpart = _mm_shuffle_epi8(
+        high_mask, _mm_and_si128(_mm_srli_epi16(word, 4), fmask));
+    __m128i classify = _mm_and_si128(lowpart, highpart);
+    __m128i is_zero = _mm_cmpeq_epi8(classify, zero);
+    // _mm_movemask_epi8 returns a 16-bit mask in bits 0-15, with bits 16-31
+    // zero. After NOT (~), bits 16-31 become 1. We must mask to 16 bits to
+    // avoid false positives.
+    int mask = ~_mm_movemask_epi8(is_zero) & 0xFFFF;
+    if (mask != 0) {
+      return i + trailing_zeroes(static_cast<uint32_t>(mask));
+    }
+  }
+
+  if (i < view.size()) {
+    __m128i word =
+        _mm_loadu_si128((const __m128i*)(view.data() + view.length() - 16));
+    __m128i lowpart = _mm_shuffle_epi8(low_mask, _mm_and_si128(word, fmask));
+    __m128i highpart = _mm_shuffle_epi8(
+        high_mask, _mm_and_si128(_mm_srli_epi16(word, 4), fmask));
+    __m128i classify = _mm_and_si128(lowpart, highpart);
+    __m128i is_zero = _mm_cmpeq_epi8(classify, zero);
+    // _mm_movemask_epi8 returns a 16-bit mask in bits 0-15, with bits 16-31
+    // zero. After NOT (~), bits 16-31 become 1. We must mask to 16 bits to
+    // avoid false positives.
+    int mask = ~_mm_movemask_epi8(is_zero) & 0xFFFF;
+    if (mask != 0) {
+      return view.length() - 16 + trailing_zeroes(static_cast<uint32_t>(mask));
+    }
+  }
+  return size_t(view.size());
+}
+#elif ADA_NEON
+ada_really_inline size_t find_next_host_delimiter(std::string_view view,
+                                                  size_t location) noexcept {
+  // first check for short strings in which case we do it naively.
+  if (view.size() - location < 16) {  // slow path
+    for (size_t i = location; i < view.size(); i++) {
+      if (view[i] == ':' || view[i] == '/' || view[i] == '?' ||
+          view[i] == '[') {
+        return i;
+      }
+    }
+    return size_t(view.size());
+  }
   // fast path for long strings (expected to be common)
   size_t i = location;
   uint8x16_t low_mask =
@@ -373,16 +606,16 @@ ada_really_inline size_t find_next_host_delimiter(std::string_view view,
       ada_make_uint8x16_t(0x00, 0x00, 0x02, 0x01, 0x00, 0x04, 0x00, 0x00, 0x00,
                           0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00);
   uint8x16_t fmask = vmovq_n_u8(0xf);
-  uint8x16_t zero{0};
   for (; i + 15 < view.size(); i += 16) {
     uint8x16_t word = vld1q_u8((const uint8_t*)view.data() + i);
     uint8x16_t lowpart = vqtbl1q_u8(low_mask, vandq_u8(word, fmask));
     uint8x16_t highpart = vqtbl1q_u8(high_mask, vshrq_n_u8(word, 4));
-    uint8x16_t classify = vandq_u8(lowpart, highpart);
-    if (vmaxvq_u32(vreinterpretq_u32_u8(classify)) != 0) {
-      uint8x16_t is_zero = vceqq_u8(classify, zero);
-      uint16_t is_non_zero = ~to_bitmask(is_zero);
-      return i + trailing_zeroes(is_non_zero);
+    // vtstq_u8 gives us 0xFF where (lowpart & highpart) is non-zero and 0x00
+    // elsewhere: unlike the plain AND, that is a proper comparison mask, which
+    // is what to_nibble_mask requires.
+    uint8x8_t matches = to_nibble_mask(vtstq_u8(lowpart, highpart));
+    if (any_set(matches)) {
+      return i + first_set(matches);
     }
   }
 
@@ -391,11 +624,9 @@ ada_really_inline size_t find_next_host_delimiter(std::string_view view,
         vld1q_u8((const uint8_t*)view.data() + view.length() - 16);
     uint8x16_t lowpart = vqtbl1q_u8(low_mask, vandq_u8(word, fmask));
     uint8x16_t highpart = vqtbl1q_u8(high_mask, vshrq_n_u8(word, 4));
-    uint8x16_t classify = vandq_u8(lowpart, highpart);
-    if (vmaxvq_u32(vreinterpretq_u32_u8(classify)) != 0) {
-      uint8x16_t is_zero = vceqq_u8(classify, zero);
-      uint16_t is_non_zero = ~to_bitmask(is_zero);
-      return view.length() - 16 + trailing_zeroes(is_non_zero);
+    uint8x8_t matches = to_nibble_mask(vtstq_u8(lowpart, highpart));
+    if (any_set(matches)) {
+      return view.length() - 16 + first_set(matches);
     }
   }
   return size_t(view.size());
@@ -447,9 +678,75 @@ ada_really_inline size_t find_next_host_delimiter(std::string_view view,
   }
   return size_t(view.length());
 }
+#elif ADA_LSX
+ada_really_inline size_t find_next_host_delimiter(std::string_view view,
+                                                  size_t location) noexcept {
+  // first check for short strings in which case we do it naively.
+  if (view.size() - location < 16) {  // slow path
+    for (size_t i = location; i < view.size(); i++) {
+      if (view[i] == ':' || view[i] == '/' || view[i] == '?' ||
+          view[i] == '[') {
+        return i;
+      }
+    }
+    return size_t(view.size());
+  }
+  // fast path for long strings (expected to be common)
+  size_t i = location;
+  const __m128i mask1 = __lsx_vrepli_b(':');
+  const __m128i mask2 = __lsx_vrepli_b('/');
+  const __m128i mask4 = __lsx_vrepli_b('?');
+  const __m128i mask5 = __lsx_vrepli_b('[');
+
+  for (; i + 15 < view.size(); i += 16) {
+    __m128i word = __lsx_vld((const __m128i*)(view.data() + i), 0);
+    __m128i m1 = __lsx_vseq_b(word, mask1);
+    __m128i m2 = __lsx_vseq_b(word, mask2);
+    __m128i m4 = __lsx_vseq_b(word, mask4);
+    __m128i m5 = __lsx_vseq_b(word, mask5);
+    __m128i m = __lsx_vor_v(__lsx_vor_v(m1, m2), __lsx_vor_v(m4, m5));
+    int mask = __lsx_vpickve2gr_hu(__lsx_vmsknz_b(m), 0);
+    if (mask != 0) {
+      return i + trailing_zeroes(mask);
+    }
+  }
+  if (i < view.size()) {
+    __m128i word =
+        __lsx_vld((const __m128i*)(view.data() + view.length() - 16), 0);
+    __m128i m1 = __lsx_vseq_b(word, mask1);
+    __m128i m2 = __lsx_vseq_b(word, mask2);
+    __m128i m4 = __lsx_vseq_b(word, mask4);
+    __m128i m5 = __lsx_vseq_b(word, mask5);
+    __m128i m = __lsx_vor_v(__lsx_vor_v(m1, m2), __lsx_vor_v(m4, m5));
+    int mask = __lsx_vpickve2gr_hu(__lsx_vmsknz_b(m), 0);
+    if (mask != 0) {
+      return view.length() - 16 + trailing_zeroes(mask);
+    }
+  }
+  return size_t(view.length());
+}
+#elif ADA_RVV
+ada_really_inline size_t find_next_host_delimiter(std::string_view view,
+                                                  size_t location) noexcept {
+  uint8_t* src = (uint8_t*)view.data() + location;
+  for (size_t vl, n = view.size() - location; n > 0;
+       n -= vl, src += vl, location += vl) {
+    vl = __riscv_vsetvl_e8m1(n);
+    vuint8m1_t v = __riscv_vle8_v_u8m1(src, vl);
+    vbool8_t m1 = __riscv_vmseq(v, ':', vl);
+    vbool8_t m2 = __riscv_vmseq(v, '/', vl);
+    vbool8_t m3 = __riscv_vmseq(v, '?', vl);
+    vbool8_t m4 = __riscv_vmseq(v, '[', vl);
+    vbool8_t m =
+        __riscv_vmor(__riscv_vmor(m1, m2, vl), __riscv_vmor(m3, m4, vl), vl);
+    long idx = __riscv_vfirst(m, vl);
+    if (idx >= 0) return location + idx;
+  }
+  return size_t(view.size());
+}
 #else
 // : / [ ?
-static constexpr std::array<uint8_t, 256> host_delimiters = []() constexpr {
+static constexpr std::array<uint8_t, 256> host_delimiters = []() consteval {
   std::array<uint8_t, 256> result{};
   for (int i : {':', '/', '?', '['}) {
     result[i] = 1;
@@ -549,7 +846,7 @@ ada_really_inline std::pair<size_t, bool> get_host_delimiter_location(
   return {location, found_colon};
 }
 
-ada_really_inline void trim_c0_whitespace(std::string_view& input) noexcept {
+void trim_c0_whitespace(std::string_view& input) noexcept {
   while (!input.empty() &&
          ada::unicode::is_c0_control_or_space(input.front())) {
     input.remove_prefix(1);
@@ -589,15 +886,20 @@ ada_really_inline void parse_prepared_path(std::string_view input,
     // Note: input cannot be empty, it must at least contain one character ('.')
     // Note: we know that '\' is not present.
     if (input[0] != '.') {
-      size_t slashdot = input.find("/.");
-      if (slashdot == std::string_view::npos) {  // common case
-        trivial_path = true;
-      } else {  // uncommon
-        // only three cases matter: /./, /.. or a final /
-        trivial_path =
-            !(slashdot + 2 == input.size() || input[slashdot + 2] == '.' ||
-              input[slashdot + 2] == '/');
+      size_t slashdot = 0;
+      bool dot_is_file = true;
+      for (;;) {
+        slashdot = input.find("/.", slashdot);
+        if (slashdot == std::string_view::npos) {  // common case
+          break;
+        } else {  // uncommon
+          // only three cases matter: /./, /.. or a final /
+          slashdot += 2;
+          dot_is_file &= !(slashdot == input.size() || input[slashdot] == '.' ||
+                           input[slashdot] == '/');
+        }
       }
+      trivial_path = dot_is_file;
     }
   }
   if (trivial_path) {
@@ -667,7 +969,6 @@ ada_really_inline void parse_prepared_path(std::string_view input,
     ada_log("parse_path slow");
     // we have reached the general case
     bool needs_percent_encoding = (accumulator & 1);
-    std::string path_buffer_tmp;
     do {
       size_t location = (special && (accumulator & 2))
                             ? input.find_first_of("/\\")
@@ -677,39 +978,37 @@ ada_really_inline void parse_prepared_path(std::string_view input,
         path_view.remove_suffix(path_view.size() - location);
         input.remove_prefix(location + 1);
       }
-      // path_buffer is either path_view or it might point at a percent encoded
-      // temporary file.
-      std::string_view path_buffer =
-          (needs_percent_encoding &&
-           ada::unicode::percent_encode<false>(
-               path_view, character_sets::PATH_PERCENT_ENCODE, path_buffer_tmp))
-              ? path_buffer_tmp
-              : path_view;
-      if (unicode::is_double_dot_path_segment(path_buffer)) {
-        if ((helpers::shorten_path(path, type) || special) &&
-            location == std::string_view::npos) {
+      // Path encoding preserves dots and percent signs, so normalize first.
+      if (unicode::is_double_dot_path_segment(path_view)) {
+        helpers::shorten_path(path, type);
+        if (location == std::string_view::npos) {
           path += '/';
         }
-      } else if (unicode::is_single_dot_path_segment(path_buffer) &&
+      } else if (unicode::is_single_dot_path_segment(path_view) &&
                  (location == std::string_view::npos)) {
         path += '/';
       }
-      // Otherwise, if path_buffer is not a single-dot path segment, then:
-      else if (!unicode::is_single_dot_path_segment(path_buffer)) {
-        // If url's scheme is "file", url's path is empty, and path_buffer is a
+      // Otherwise, if path_view is not a single-dot path segment, then:
+      else if (!unicode::is_single_dot_path_segment(path_view)) {
+        // If url's scheme is "file", url's path is empty, and path_view is a
         // Windows drive letter, then replace the second code point in
-        // path_buffer with U+003A (:).
+        // path_view with U+003A (:).
         if (type == ada::scheme::type::FILE && path.empty() &&
-            checkers::is_windows_drive_letter(path_buffer)) {
+            path_view.size() == 2 &&
+            checkers::is_windows_drive_letter(path_view)) {
           path += '/';
-          path += path_buffer[0];
+          path += path_view[0];
           path += ':';
-          path_buffer.remove_prefix(2);
-          path.append(path_buffer);
+          path_view.remove_prefix(2);
+          path.append(path_view);
         } else {
-          // Append path_buffer to url's path.
+          // Append encoded bytes directly to the pathname.
           path += '/';
-          path.append(path_buffer);
+          if (!needs_percent_encoding ||
+              !ada::unicode::percent_encode<true>(
+                  path_view, character_sets::PATH_PERCENT_ENCODE, path)) {
+            path.append(path_view);
+          }
         }
       }
       if (location == std::string_view::npos) {
@@ -728,8 +1027,7 @@ bool overlaps(std::string_view input1, const std::string& input2) noexcept {
 }
 
 template <class url_type>
-ada_really_inline void strip_trailing_spaces_from_opaque_path(
-    url_type& url) noexcept {
+ada_really_inline void strip_trailing_spaces_from_opaque_path(url_type& url) {
   ada_log("helpers::strip_trailing_spaces_from_opaque_path");
   if (!url.has_opaque_path) return;
   if (url.has_hash()) return;
@@ -744,7 +1042,7 @@ ada_really_inline void strip_trailing_spaces_from_opaque_path(
 
 // @ / \\ ?
 static constexpr std::array<uint8_t, 256> authority_delimiter_special =
-    []() constexpr {
+    []() consteval {
       std::array<uint8_t, 256> result{};
       for (uint8_t i : {'@', '/', '\\', '?'}) {
         result[i] = 1;
@@ -755,7 +1053,7 @@ static constexpr std::array<uint8_t, 256> authority_delimiter_special =
 ada_really_inline size_t
 find_authority_delimiter_special(std::string_view view) noexcept {
   // performance note: we might be able to gain further performance
-  // with SIMD instrinsics.
+  // with SIMD intrinsics.
   for (auto pos = view.begin(); pos != view.end(); ++pos) {
     if (authority_delimiter_special[(uint8_t)*pos]) {
       return pos - view.begin();
@@ -765,7 +1063,7 @@ find_authority_delimiter_special(std::string_view view) noexcept {
 }
 
 // @ / ?
-static constexpr std::array<uint8_t, 256> authority_delimiter = []() constexpr {
+static constexpr std::array<uint8_t, 256> authority_delimiter = []() consteval {
   std::array<uint8_t, 256> result{};
   for (uint8_t i : {'@', '/', '?'}) {
     result[i] = 1;

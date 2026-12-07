@@ -8,8 +8,11 @@
 #include "ada/common_defs.h"
 #include "ada/ada_idna.h"
 
-#include <string>
+#include <cstddef>
+#include <cstdint>
 #include <optional>
+#include <string>
+#include <string_view>
 
 /**
  * Unicode operations. These functions are not part of our public API and may
@@ -126,6 +129,20 @@ ada_really_inline constexpr bool is_ascii_hex_digit(char c) noexcept;
 
 /**
  * @private
+ * An ASCII digit is a code point in the range U+0030 (0) to U+0039 (9),
+ * inclusive.
+ */
+ada_really_inline constexpr bool is_ascii_digit(char c) noexcept;
+
+/**
+ * @private
+ * @details If a char is between U+0000 and U+007F inclusive, then it's an ASCII
+ * character.
+ */
+ada_really_inline constexpr bool is_ascii(char32_t c) noexcept;
+
+/**
+ * @private
  * Checks if the input is a C0 control or space character.
  *
  * @details A C0 control or space is a C0 control or U+0020 SPACE.
@@ -147,7 +164,7 @@ ada_really_inline constexpr bool is_ascii_tab_or_newline(char c) noexcept;
  * @details A double-dot path segment must be ".." or an ASCII case-insensitive
  * match for ".%2e", "%2e.", or "%2e%2e".
  */
-ada_really_inline ada_constexpr bool is_double_dot_path_segment(
+ada_really_inline constexpr bool is_double_dot_path_segment(
     std::string_view input) noexcept;
 
 /**
@@ -181,6 +198,16 @@ ada_really_inline unsigned constexpr convert_hex_to_binary(char c) noexcept;
  * @see https://encoding.spec.whatwg.org/#utf-8-decode-without-bom
  */
 std::string percent_decode(std::string_view input, size_t first_percent);
+
+/**
+ * Decode an application/x-www-form-urlencoded component: map '+' to space,
+ * then percent-decode. Single allocation; no intermediate string.
+ *
+ * @param input A form-urlencoded component (key or value).
+ * @return The decoded string.
+ * @see https://url.spec.whatwg.org/#concept-urlencoded-parser
+ */
+std::string form_urlencoded_decode(std::string_view input);
 
 /**
  * @private

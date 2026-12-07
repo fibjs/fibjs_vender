@@ -7,8 +7,9 @@
 
 #include "ada/common_defs.h"
 
-#include <string_view>
+#include <cstdint>
 #include <cstring>
+#include <string_view>
 
 /**
  * These functions are not part of our public API and may
@@ -35,20 +36,6 @@ constexpr char to_lower(char x) noexcept;
  * @attention std::isalpha is not constexpr generally.
  */
 constexpr bool is_alpha(char x) noexcept;
-
-/**
- * @private
- * Check whether a string starts with 0x or 0X. The function is only
- * safe if input.size() >=2.
- *
- * @see has_hex_prefix
- */
-inline bool has_hex_prefix_unsafe(std::string_view input);
-/**
- * @private
- * Check whether a string starts with 0x or 0X.
- */
-inline bool has_hex_prefix(std::string_view input);
 
 /**
  * @private
@@ -81,18 +68,24 @@ inline constexpr bool is_normalized_windows_drive_letter(
 
 /**
  * @private
- * @warning Will be removed when Ada requires C++20.
- */
-ada_really_inline bool begins_with(std::string_view view,
-                                   std::string_view prefix);
-
-/**
- * @private
  * Returns true if an input is an ipv4 address. It is assumed that the string
  * does not contain uppercase ASCII characters (the input should have been
  * lowered cased before calling this function) and is not empty.
  */
-ada_really_inline ada_constexpr bool is_ipv4(std::string_view view) noexcept;
+ada_really_inline constexpr bool is_ipv4(std::string_view view) noexcept;
+
+/**
+ * @private
+ * Cheap pre-check for the WHATWG "ends in a number" / IPv4-host cases.
+ * False means the host cannot be IPv4: the last label is empty, does not
+ * start with an ASCII digit, or contains a character other than a hex
+ * digit or x/X. True means the slower IPv4 parsers should run.
+ *
+ * Safe on mixed-case input (unlike is_ipv4, which expects a lowercased
+ * host).
+ */
+ada_really_inline constexpr bool last_label_may_be_a_number(
+    std::string_view view) noexcept;
 
 /**
  * @private
@@ -117,6 +110,22 @@ ada_really_inline constexpr uint8_t path_signature(
  */
 ada_really_inline constexpr bool verify_dns_length(
     std::string_view input) noexcept;
+
+/**
+ * @private
+ * Fast-path parser for pure decimal IPv4 addresses (e.g., "192.168.1.1").
+ * Returns the packed 32-bit IPv4 address on success, or a value > 0xFFFFFFFF
+ * to indicate failure (caller should fall back to general parser).
+ * This is optimized for the common case where the input is a well-formed
+ * decimal IPv4 address with exactly 4 octets.
+ */
+ada_really_inline uint64_t try_parse_ipv4_fast(std::string_view input) noexcept;
+
+/**
+ * Sentinel value indicating try_parse_ipv4_fast() did not succeed.
+ * Any value > 0xFFFFFFFF indicates the fast path should not be used.
+ */
+constexpr uint64_t ipv4_fast_fail = uint64_t(1) << 32;
 
 }  // namespace ada::checkers
 

@@ -1,41 +1,35 @@
+#include "ada/checkers-inl.h"
 #include "ada/checkers.h"
+#include "ada/unicode-inl.h"
+#include "ada/common_defs.h"
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <string_view>
 
 namespace ada::checkers {
 
-ada_really_inline ada_constexpr bool is_ipv4(std::string_view view) noexcept {
+ada_really_inline constexpr bool is_ipv4(std::string_view view) noexcept {
   // The string is not empty and does not contain upper case ASCII characters.
-  //
-  // Optimization. To be considered as a possible ipv4, the string must end
-  // with 'x' or a lowercase hex character.
-  // Most of the time, this will be false so this simple check will save a lot
-  // of effort.
-  char last_char = view.back();
-  // If the address ends with a dot, we need to prune it (special case).
-  if (last_char == '.') {
-    view.remove_suffix(1);
-    if (view.empty()) {
-      return false;
-    }
-    last_char = view.back();
-  }
-  bool possible_ipv4 = (last_char >= '0' && last_char <= '9') ||
-                       (last_char >= 'a' && last_char <= 'f') ||
-                       last_char == 'x';
-  if (!possible_ipv4) {
+  if (!last_label_may_be_a_number(view)) {
     return false;
+  }
+  // If the address ends with a dot, we need to prune it (special case).
+  if (view.ends_with('.')) {
+    view.remove_suffix(1);
   }
   // From the last character, find the last dot.
   size_t last_dot = view.rfind('.');
   if (last_dot != std::string_view::npos) {
     // We have at least one dot.
-    view = view.substr(last_dot + 1);
+    view.remove_prefix(last_dot + 1);
   }
   /** Optimization opportunity: we have basically identified the last number of
      the ipv4 if we return true here. We might as well parse it and have at
      least one number parsed when we get to parse_ipv4. */
-  if (std::all_of(view.begin(), view.end(), ada::checkers::is_digit)) {
+  if (std::ranges::all_of(view, ada::checkers::is_digit)) {
     return true;
   }
   // It could be hex (0x), but not if there is a single character.
@@ -43,7 +37,7 @@ ada_really_inline ada_constexpr bool is_ipv4(std::string_view view) noexcept {
     return false;
   }
   // It must start with 0x.
-  if (!std::equal(view.begin(), view.begin() + 2, "0x")) {
+  if (!view.starts_with("0x")) {
     return false;
   }
   // We must allow "0x".
@@ -52,18 +46,19 @@ ada_really_inline ada_constexpr bool is_ipv4(std::string_view view) noexcept {
   }
   // We have 0x followed by some characters, we need to check that they are
   // hexadecimals.
-  return std::all_of(view.begin() + 2, view.end(),
-                     ada::unicode::is_lowercase_hex);
+  view.remove_prefix(2);
+  return std::ranges::all_of(view, ada::unicode::is_lowercase_hex);
 }
 
 // for use with path_signature, we include all characters that need percent
 // encoding.
 static constexpr std::array<uint8_t, 256> path_signature_table =
-    []() constexpr {
+    []() consteval {
       std::array<uint8_t, 256> result{};
       for (size_t i = 0; i < 256; i++) {
         if (i <= 0x20 || i == 0x22 || i == 0x23 || i == 0x3c || i == 0x3e ||
-            i == 0x3f || i == 0x60 || i == 0x7b || i == 0x7d || i > 0x7e) {
+            i == 0x3f || i == 0x5e || i == 0x60 || i == 0x7b || i == 0x7d ||
+            i > 0x7e) {
           result[i] = 1;
         } else if (i == 0x25) {
           result[i] = 8;
@@ -105,6 +100,7 @@ ada_really_inline constexpr uint8_t path_signature(
 
 ada_really_inline constexpr bool verify_dns_length(
     std::string_view input) noexcept {
+  if (input.empty()) return false;
   if (input.back() == '.') {
     if (input.size() > 254) return false;
   } else if (input.size() > 253)
@@ -124,4 +120,5 @@ ada_really_inline constexpr bool verify_dns_length(
 
   return true;
 }
+
 }  // namespace ada::checkers
