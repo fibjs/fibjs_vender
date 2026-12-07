@@ -1,28 +1,37 @@
+#if defined(__ARM_FEATURE_PAC_DEFAULT) && __ARM_FEATURE_PAC_DEFAULT==2
+# define PACI_HINT 27
+# define AUTI_HINT 31
+#else
+# define PACI_HINT 25
+# define AUTI_HINT 29
+#endif
+
 .text
 
 .globl	add_mod_384x384
+.hidden	add_mod_384x384
 .type	add_mod_384x384,%function
 .align	5
 add_mod_384x384:
-	.inst	0xd503233f
-	stp	x29,x30,[sp,#-64]!
+	hint	#PACI_HINT
+	stp	x29,x30,[sp,#-8*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
-	stp	x23,x24,[sp,#48]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
+	stp	x23,x24,[sp,#6*__SIZEOF_POINTER__]
 
 	ldp	x5,x6,[x3]
 	ldp	x7,x8,[x3,#16]
 	ldp	x9,x10,[x3,#32]
 
 	bl	__add_mod_384x384
-	ldr	x30,[x29,#8]
+	ldr	x30,[x29,#__SIZEOF_POINTER__]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldp	x23,x24,[x29,#48]
-	ldr	x29,[sp],#64
-	.inst	0xd50323bf
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldp	x23,x24,[x29,#6*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#8*__SIZEOF_POINTER__
+	hint	#AUTI_HINT
 	ret
 .size	add_mod_384x384,.-add_mod_384x384
 
@@ -82,28 +91,29 @@ __add_mod_384x384:
 .size	__add_mod_384x384,.-__add_mod_384x384
 
 .globl	sub_mod_384x384
+.hidden	sub_mod_384x384
 .type	sub_mod_384x384,%function
 .align	5
 sub_mod_384x384:
-	.inst	0xd503233f
-	stp	x29,x30,[sp,#-64]!
+	hint	#PACI_HINT
+	stp	x29,x30,[sp,#-8*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
-	stp	x23,x24,[sp,#48]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
+	stp	x23,x24,[sp,#6*__SIZEOF_POINTER__]
 
 	ldp	x5,x6,[x3]
 	ldp	x7,x8,[x3,#16]
 	ldp	x9,x10,[x3,#32]
 
 	bl	__sub_mod_384x384
-	ldr	x30,[x29,#8]
+	ldr	x30,[x29,#__SIZEOF_POINTER__]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldp	x23,x24,[x29,#48]
-	ldr	x29,[sp],#64
-	.inst	0xd50323bf
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldp	x23,x24,[x29,#6*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#8*__SIZEOF_POINTER__
+	hint	#AUTI_HINT
 	ret
 .size	sub_mod_384x384,.-sub_mod_384x384
 
@@ -239,24 +249,24 @@ __sub_mod_384:
 .type	mul_mont_384x,%function
 .align	5
 mul_mont_384x:
-	.inst	0xd503233f
-	stp	x29,x30,[sp,#-128]!
+	hint	#PACI_HINT
+	stp	x29,x30,[sp,#-16*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
-	stp	x23,x24,[sp,#48]
-	stp	x25,x26,[sp,#64]
-	stp	x27,x28,[sp,#80]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
+	stp	x23,x24,[sp,#6*__SIZEOF_POINTER__]
+	stp	x25,x26,[sp,#8*__SIZEOF_POINTER__]
+	stp	x27,x28,[sp,#10*__SIZEOF_POINTER__]
 	sub	sp,sp,#288		// space for 3 768-bit vectors
 
 	mov	x26,x0		// save r_ptr
 	mov	x27,x1		// save b_ptr
 	mov	x28,x2		// save b_ptr
 
-	sub	x0,sp,#0		// mul_384(t0, a->re, b->re)
+	add	x0,sp,#0
 	bl	__mul_384
 
-	add	x1,x1,#48	// mul_384(t1, a->im, b->im)
+	add	x1,x1,#48
 	add	x2,x2,#48
 	add	x0,sp,#96
 	bl	__mul_384
@@ -271,7 +281,7 @@ mul_mont_384x:
 
 	add	x1,x28,#0
 	add	x2,x28,#48
-	add	x0,sp,#192		// t2
+	add	x0,sp,#192
 	bl	__add_mod_384
 
 	add	x1,x0,#0
@@ -294,25 +304,25 @@ mul_mont_384x:
 	add	x0,sp,#0
 	bl	__sub_mod_384x384	// t0 = t0-t1
 
-	add	x1,sp,#0		// ret->re = redc(t0)
+	add	x1,sp,#0
 	add	x0,x26,#0
 	bl	__mul_by_1_mont_384
 	bl	__redc_tail_mont_384
 
-	add	x1,sp,#192		// ret->im = redc(t2)
+	add	x1,sp,#192
 	add	x0,x0,#48
 	bl	__mul_by_1_mont_384
 	bl	__redc_tail_mont_384
-	ldr	x30,[x29,#8]
+	ldr	x30,[x29,#__SIZEOF_POINTER__]
 
 	add	sp,sp,#288
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldp	x23,x24,[x29,#48]
-	ldp	x25,x26,[x29,#64]
-	ldp	x27,x28,[x29,#80]
-	ldr	x29,[sp],#128
-	.inst	0xd50323bf
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldp	x23,x24,[x29,#6*__SIZEOF_POINTER__]
+	ldp	x25,x26,[x29,#8*__SIZEOF_POINTER__]
+	ldp	x27,x28,[x29,#10*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#16*__SIZEOF_POINTER__
+	hint	#AUTI_HINT
 	ret
 .size	mul_mont_384x,.-mul_mont_384x
 
@@ -321,15 +331,15 @@ mul_mont_384x:
 .type	sqr_mont_384x,%function
 .align	5
 sqr_mont_384x:
-	.inst	0xd503233f
-	stp	x29,x30,[sp,#-128]!
+	hint	#PACI_HINT
+	stp	x29,x30,[sp,#-16*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
-	stp	x23,x24,[sp,#48]
-	stp	x25,x26,[sp,#64]
-	stp	x27,x28,[sp,#80]
-	stp	x3,x0,[sp,#96]	// __mul_mont_384 wants them there
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
+	stp	x23,x24,[sp,#6*__SIZEOF_POINTER__]
+	stp	x25,x26,[sp,#8*__SIZEOF_POINTER__]
+	stp	x27,x28,[sp,#10*__SIZEOF_POINTER__]
+	stp	x3,x0,[sp,#12*__SIZEOF_POINTER__]	// __mul_mont_384 wants them there
 	sub	sp,sp,#96		// space for 2 384-bit vectors
 	mov	x4,x3		// adjust for missing b_ptr
 
@@ -384,20 +394,20 @@ sqr_mont_384x:
 
 	add	x2,sp,#48
 	bl	__mul_mont_384		// mul_mont_384(ret->re, t0, t1)
-	ldr	x30,[x29,#8]
+	ldr	x30,[x29,#__SIZEOF_POINTER__]
 
 	stp	x11,x12,[x2]
 	stp	x13,x14,[x2,#16]
 	stp	x15,x16,[x2,#32]
 
 	add	sp,sp,#96
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldp	x23,x24,[x29,#48]
-	ldp	x25,x26,[x29,#64]
-	ldp	x27,x28,[x29,#80]
-	ldr	x29,[sp],#128
-	.inst	0xd50323bf
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldp	x23,x24,[x29,#6*__SIZEOF_POINTER__]
+	ldp	x25,x26,[x29,#8*__SIZEOF_POINTER__]
+	ldp	x27,x28,[x29,#10*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#16*__SIZEOF_POINTER__
+	hint	#AUTI_HINT
 	ret
 .size	sqr_mont_384x,.-sqr_mont_384x
 
@@ -406,15 +416,15 @@ sqr_mont_384x:
 .type	mul_mont_384,%function
 .align	5
 mul_mont_384:
-	.inst	0xd503233f
-	stp	x29,x30,[sp,#-128]!
+	hint	#PACI_HINT
+	stp	x29,x30,[sp,#-16*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
-	stp	x23,x24,[sp,#48]
-	stp	x25,x26,[sp,#64]
-	stp	x27,x28,[sp,#80]
-	stp	x4,x0,[sp,#96]	// __mul_mont_384 wants them there
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
+	stp	x23,x24,[sp,#6*__SIZEOF_POINTER__]
+	stp	x25,x26,[sp,#8*__SIZEOF_POINTER__]
+	stp	x27,x28,[sp,#10*__SIZEOF_POINTER__]
+	stp	x4,x0,[sp,#12*__SIZEOF_POINTER__]	// __mul_mont_384 wants them there
 
 	ldp	x11,x12,[x1]
 	ldr	x17,        [x2]
@@ -426,19 +436,19 @@ mul_mont_384:
 	ldp	x9,x10,[x3,#32]
 
 	bl	__mul_mont_384
-	ldr	x30,[x29,#8]
+	ldr	x30,[x29,#__SIZEOF_POINTER__]
 
 	stp	x11,x12,[x2]
 	stp	x13,x14,[x2,#16]
 	stp	x15,x16,[x2,#32]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldp	x23,x24,[x29,#48]
-	ldp	x25,x26,[x29,#64]
-	ldp	x27,x28,[x29,#80]
-	ldr	x29,[sp],#128
-	.inst	0xd50323bf
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldp	x23,x24,[x29,#6*__SIZEOF_POINTER__]
+	ldp	x25,x26,[x29,#8*__SIZEOF_POINTER__]
+	ldp	x27,x28,[x29,#10*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#16*__SIZEOF_POINTER__
+	hint	#AUTI_HINT
 	ret
 .size	mul_mont_384,.-mul_mont_384
 
@@ -502,7 +512,7 @@ __mul_mont_384:
 	adcs	x24,x25,x3
 	mul	x3,x16,x17
 	adc	x25,x4,xzr
-	ldr	x4,[x29,#96]
+	ldr	x4,[x29,#12*__SIZEOF_POINTER__]
 
 	adds	x19,x19,x26
 	umulh	x26,x11,x17
@@ -562,7 +572,7 @@ __mul_mont_384:
 	adcs	x24,x25,x3
 	mul	x3,x16,x17
 	adc	x25,x4,xzr
-	ldr	x4,[x29,#96]
+	ldr	x4,[x29,#12*__SIZEOF_POINTER__]
 
 	adds	x19,x19,x26
 	umulh	x26,x11,x17
@@ -622,7 +632,7 @@ __mul_mont_384:
 	adcs	x24,x25,x3
 	mul	x3,x16,x17
 	adc	x25,x4,xzr
-	ldr	x4,[x29,#96]
+	ldr	x4,[x29,#12*__SIZEOF_POINTER__]
 
 	adds	x19,x19,x26
 	umulh	x26,x11,x17
@@ -682,7 +692,7 @@ __mul_mont_384:
 	adcs	x24,x25,x3
 	mul	x3,x16,x17
 	adc	x25,x4,xzr
-	ldr	x4,[x29,#96]
+	ldr	x4,[x29,#12*__SIZEOF_POINTER__]
 
 	adds	x19,x19,x26
 	umulh	x26,x11,x17
@@ -742,7 +752,7 @@ __mul_mont_384:
 	adcs	x24,x25,x3
 	mul	x3,x16,x17
 	adc	x25,x4,xzr
-	ldr	x4,[x29,#96]
+	ldr	x4,[x29,#12*__SIZEOF_POINTER__]
 
 	adds	x19,x19,x26
 	umulh	x26,x11,x17
@@ -786,7 +796,7 @@ __mul_mont_384:
 	adcs	x24,x24,x3
 	umulh	x3,x10,x4
 	adcs	x25,x25,xzr
-	ldp	x4,x2,[x29,#96]	// pull r_ptr
+	ldp	x4,x2,[x29,#12*__SIZEOF_POINTER__]	// pull r_ptr
 	adc	x17,x17,xzr
 
 	adds	x19,x20,x26
@@ -819,14 +829,14 @@ __mul_mont_384:
 .type	sqr_mont_384,%function
 .align	5
 sqr_mont_384:
-	.inst	0xd503233f
-	stp	x29,x30,[sp,#-128]!
+	hint	#PACI_HINT
+	stp	x29,x30,[sp,#-16*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
-	stp	x23,x24,[sp,#48]
-	stp	x25,x26,[sp,#64]
-	stp	x27,x28,[sp,#80]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
+	stp	x23,x24,[sp,#6*__SIZEOF_POINTER__]
+	stp	x25,x26,[sp,#8*__SIZEOF_POINTER__]
+	stp	x27,x28,[sp,#10*__SIZEOF_POINTER__]
 	sub	sp,sp,#96		// space for 768-bit vector
 	mov	x4,x3		// adjust for missing b_ptr
 
@@ -847,16 +857,16 @@ sqr_mont_384:
 	mov	x0,x3		// restore r_ptr
 	bl	__mul_by_1_mont_384
 	bl	__redc_tail_mont_384
-	ldr	x30,[x29,#8]
+	ldr	x30,[x29,#__SIZEOF_POINTER__]
 
 	add	sp,sp,#96
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldp	x23,x24,[x29,#48]
-	ldp	x25,x26,[x29,#64]
-	ldp	x27,x28,[x29,#80]
-	ldr	x29,[sp],#128
-	.inst	0xd50323bf
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldp	x23,x24,[x29,#6*__SIZEOF_POINTER__]
+	ldp	x25,x26,[x29,#8*__SIZEOF_POINTER__]
+	ldp	x27,x28,[x29,#10*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#16*__SIZEOF_POINTER__
+	hint	#AUTI_HINT
 	ret
 .size	sqr_mont_384,.-sqr_mont_384
 
@@ -865,15 +875,15 @@ sqr_mont_384:
 .type	sqr_n_mul_mont_383,%function
 .align	5
 sqr_n_mul_mont_383:
-	.inst	0xd503233f
-	stp	x29,x30,[sp,#-128]!
+	hint	#PACI_HINT
+	stp	x29,x30,[sp,#-16*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
-	stp	x23,x24,[sp,#48]
-	stp	x25,x26,[sp,#64]
-	stp	x27,x28,[sp,#80]
-	stp	x4,x0,[sp,#96]	// __mul_mont_384 wants them there
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
+	stp	x23,x24,[sp,#6*__SIZEOF_POINTER__]
+	stp	x25,x26,[sp,#8*__SIZEOF_POINTER__]
+	stp	x27,x28,[sp,#10*__SIZEOF_POINTER__]
+	stp	x4,x0,[sp,#12*__SIZEOF_POINTER__]	// __mul_mont_384 wants them there
 	sub	sp,sp,#96		// space for 768-bit vector
 	mov	x17,x5			// save b_ptr
 
@@ -908,20 +918,20 @@ sqr_n_mul_mont_383:
 	mov	x2,x17
 	ldr	x17,[x17]
 	bl	__mul_mont_384
-	ldr	x30,[x29,#8]
+	ldr	x30,[x29,#__SIZEOF_POINTER__]
 
 	stp	x11,x12,[x2]
 	stp	x13,x14,[x2,#16]
 	stp	x15,x16,[x2,#32]
 
 	add	sp,sp,#96
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldp	x23,x24,[x29,#48]
-	ldp	x25,x26,[x29,#64]
-	ldp	x27,x28,[x29,#80]
-	ldr	x29,[sp],#128
-	.inst	0xd50323bf
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldp	x23,x24,[x29,#6*__SIZEOF_POINTER__]
+	ldp	x25,x26,[x29,#8*__SIZEOF_POINTER__]
+	ldp	x27,x28,[x29,#10*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#16*__SIZEOF_POINTER__
+	hint	#AUTI_HINT
 	ret
 .size	sqr_n_mul_mont_383,.-sqr_n_mul_mont_383
 .type	__sqr_384,%function
@@ -1042,29 +1052,29 @@ __sqr_384:
 .type	sqr_384,%function
 .align	5
 sqr_384:
-	.inst	0xd503233f
-	stp	x29,x30,[sp,#-128]!
+	hint	#PACI_HINT
+	stp	x29,x30,[sp,#-16*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
-	stp	x23,x24,[sp,#48]
-	stp	x25,x26,[sp,#64]
-	stp	x27,x28,[sp,#80]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
+	stp	x23,x24,[sp,#6*__SIZEOF_POINTER__]
+	stp	x25,x26,[sp,#8*__SIZEOF_POINTER__]
+	stp	x27,x28,[sp,#10*__SIZEOF_POINTER__]
 
 	ldp	x11,x12,[x1]
 	ldp	x13,x14,[x1,#16]
 	ldp	x15,x16,[x1,#32]
 
 	bl	__sqr_384
-	ldr	x30,[x29,#8]
+	ldr	x30,[x29,#__SIZEOF_POINTER__]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldp	x23,x24,[x29,#48]
-	ldp	x25,x26,[x29,#64]
-	ldp	x27,x28,[x29,#80]
-	ldr	x29,[sp],#128
-	.inst	0xd50323bf
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldp	x23,x24,[x29,#6*__SIZEOF_POINTER__]
+	ldp	x25,x26,[x29,#8*__SIZEOF_POINTER__]
+	ldp	x27,x28,[x29,#10*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#16*__SIZEOF_POINTER__
+	hint	#AUTI_HINT
 	ret
 .size	sqr_384,.-sqr_384
 
@@ -1073,14 +1083,14 @@ sqr_384:
 .type	redc_mont_384,%function
 .align	5
 redc_mont_384:
-	.inst	0xd503233f
-	stp	x29,x30,[sp,#-128]!
+	hint	#PACI_HINT
+	stp	x29,x30,[sp,#-16*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
-	stp	x23,x24,[sp,#48]
-	stp	x25,x26,[sp,#64]
-	stp	x27,x28,[sp,#80]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
+	stp	x23,x24,[sp,#6*__SIZEOF_POINTER__]
+	stp	x25,x26,[sp,#8*__SIZEOF_POINTER__]
+	stp	x27,x28,[sp,#10*__SIZEOF_POINTER__]
 	mov	x4,x3		// adjust for missing b_ptr
 
 	ldp	x5,x6,[x2]
@@ -1089,15 +1099,15 @@ redc_mont_384:
 
 	bl	__mul_by_1_mont_384
 	bl	__redc_tail_mont_384
-	ldr	x30,[x29,#8]
+	ldr	x30,[x29,#__SIZEOF_POINTER__]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldp	x23,x24,[x29,#48]
-	ldp	x25,x26,[x29,#64]
-	ldp	x27,x28,[x29,#80]
-	ldr	x29,[sp],#128
-	.inst	0xd50323bf
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldp	x23,x24,[x29,#6*__SIZEOF_POINTER__]
+	ldp	x25,x26,[x29,#8*__SIZEOF_POINTER__]
+	ldp	x27,x28,[x29,#10*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#16*__SIZEOF_POINTER__
+	hint	#AUTI_HINT
 	ret
 .size	redc_mont_384,.-redc_mont_384
 
@@ -1106,14 +1116,14 @@ redc_mont_384:
 .type	from_mont_384,%function
 .align	5
 from_mont_384:
-	.inst	0xd503233f
-	stp	x29,x30,[sp,#-128]!
+	hint	#PACI_HINT
+	stp	x29,x30,[sp,#-16*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
-	stp	x23,x24,[sp,#48]
-	stp	x25,x26,[sp,#64]
-	stp	x27,x28,[sp,#80]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
+	stp	x23,x24,[sp,#6*__SIZEOF_POINTER__]
+	stp	x25,x26,[sp,#8*__SIZEOF_POINTER__]
+	stp	x27,x28,[sp,#10*__SIZEOF_POINTER__]
 	mov	x4,x3		// adjust for missing b_ptr
 
 	ldp	x5,x6,[x2]
@@ -1121,7 +1131,7 @@ from_mont_384:
 	ldp	x9,x10,[x2,#32]
 
 	bl	__mul_by_1_mont_384
-	ldr	x30,[x29,#8]
+	ldr	x30,[x29,#__SIZEOF_POINTER__]
 
 	subs	x19,x11,x5
 	sbcs	x20,x12,x6
@@ -1141,13 +1151,13 @@ from_mont_384:
 	stp	x13,x14,[x0,#16]
 	stp	x15,x16,[x0,#32]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldp	x23,x24,[x29,#48]
-	ldp	x25,x26,[x29,#64]
-	ldp	x27,x28,[x29,#80]
-	ldr	x29,[sp],#128
-	.inst	0xd50323bf
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldp	x23,x24,[x29,#6*__SIZEOF_POINTER__]
+	ldp	x25,x26,[x29,#8*__SIZEOF_POINTER__]
+	ldp	x27,x28,[x29,#10*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#16*__SIZEOF_POINTER__
+	hint	#AUTI_HINT
 	ret
 .size	from_mont_384,.-from_mont_384
 
@@ -1365,25 +1375,25 @@ __redc_tail_mont_384:
 .type	mul_384,%function
 .align	5
 mul_384:
-	.inst	0xd503233f
-	stp	x29,x30,[sp,#-128]!
+	hint	#PACI_HINT
+	stp	x29,x30,[sp,#-16*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
-	stp	x23,x24,[sp,#48]
-	stp	x25,x26,[sp,#64]
-	stp	x27,x28,[sp,#80]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
+	stp	x23,x24,[sp,#6*__SIZEOF_POINTER__]
+	stp	x25,x26,[sp,#8*__SIZEOF_POINTER__]
+	stp	x27,x28,[sp,#10*__SIZEOF_POINTER__]
 
 	bl	__mul_384
-	ldr	x30,[x29,#8]
+	ldr	x30,[x29,#__SIZEOF_POINTER__]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldp	x23,x24,[x29,#48]
-	ldp	x25,x26,[x29,#64]
-	ldp	x27,x28,[x29,#80]
-	ldr	x29,[sp],#128
-	.inst	0xd50323bf
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldp	x23,x24,[x29,#6*__SIZEOF_POINTER__]
+	ldp	x25,x26,[x29,#8*__SIZEOF_POINTER__]
+	ldp	x27,x28,[x29,#10*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#16*__SIZEOF_POINTER__
+	hint	#AUTI_HINT
 	ret
 .size	mul_384,.-mul_384
 
@@ -1569,14 +1579,14 @@ __mul_384:
 .type	mul_382x,%function
 .align	5
 mul_382x:
-	.inst	0xd503233f
-	stp	x29,x30,[sp,#-128]!
+	hint	#PACI_HINT
+	stp	x29,x30,[sp,#-16*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
-	stp	x23,x24,[sp,#48]
-	stp	x25,x26,[sp,#64]
-	stp	x27,x28,[sp,#80]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
+	stp	x23,x24,[sp,#6*__SIZEOF_POINTER__]
+	stp	x25,x26,[sp,#8*__SIZEOF_POINTER__]
+	stp	x27,x28,[sp,#10*__SIZEOF_POINTER__]
 	sub	sp,sp,#96		// space for two 384-bit vectors
 
 	ldp	x11,x12,[x1]
@@ -1616,12 +1626,12 @@ mul_382x:
 
 	bl	__mul_384		// mul_384(ret->re, a->re, b->re)
 
-	add	x1,sp,#0		// mul_384(ret->im, t0, t1)
+	add	x1,sp,#0
 	add	x2,sp,#48
 	add	x0,x26,#96
 	bl	__mul_384
 
-	add	x1,x27,#48	// mul_384(tx, a->im, b->im)
+	add	x1,x27,#48
 	add	x2,x28,#48
 	add	x0,sp,#0
 	bl	__mul_384
@@ -1630,28 +1640,28 @@ mul_382x:
 	ldp	x7,x8,[x3,#16]
 	ldp	x9,x10,[x3,#32]
 
-	add	x1,x26,#96	// ret->im -= tx
+	add	x1,x26,#96
 	add	x2,sp,#0
 	add	x0,x26,#96
 	bl	__sub_mod_384x384
 
-	add	x2,x26,#0	// ret->im -= ret->re
+	add	x2,x26,#0
 	bl	__sub_mod_384x384
 
-	add	x1,x26,#0	// ret->re -= tx
+	add	x1,x26,#0
 	add	x2,sp,#0
 	add	x0,x26,#0
 	bl	__sub_mod_384x384
-	ldr	x30,[x29,#8]
+	ldr	x30,[x29,#__SIZEOF_POINTER__]
 
 	add	sp,sp,#96
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldp	x23,x24,[x29,#48]
-	ldp	x25,x26,[x29,#64]
-	ldp	x27,x28,[x29,#80]
-	ldr	x29,[sp],#128
-	.inst	0xd50323bf
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldp	x23,x24,[x29,#6*__SIZEOF_POINTER__]
+	ldp	x25,x26,[x29,#8*__SIZEOF_POINTER__]
+	ldp	x27,x28,[x29,#10*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#16*__SIZEOF_POINTER__
+	hint	#AUTI_HINT
 	ret
 .size	mul_382x,.-mul_382x
 
@@ -1660,14 +1670,14 @@ mul_382x:
 .type	sqr_382x,%function
 .align	5
 sqr_382x:
-	.inst	0xd503233f
-	stp	x29,x30,[sp,#-128]!
+	hint	#PACI_HINT
+	stp	x29,x30,[sp,#-16*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
-	stp	x23,x24,[sp,#48]
-	stp	x25,x26,[sp,#64]
-	stp	x27,x28,[sp,#80]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
+	stp	x23,x24,[sp,#6*__SIZEOF_POINTER__]
+	stp	x25,x26,[sp,#8*__SIZEOF_POINTER__]
+	stp	x27,x28,[sp,#10*__SIZEOF_POINTER__]
 
 	ldp	x11,x12,[x1]
 	ldp	x19,x20,[x1,#48]
@@ -1713,15 +1723,15 @@ sqr_382x:
 	stp	x15,x16,[x0,#80]
 
 	mov	x4,x1		// save a_ptr
-	add	x1,x0,#0	// mul_384(ret->re, t0, t1)
+	add	x1,x0,#0
 	add	x2,x0,#48
 	bl	__mul_384
 
-	add	x1,x4,#0		// mul_384(ret->im, a->re, a->im)
+	add	x1,x4,#0
 	add	x2,x4,#48
 	add	x0,x0,#96
 	bl	__mul_384
-	ldr	x30,[x29,#8]
+	ldr	x30,[x29,#__SIZEOF_POINTER__]
 
 	ldp	x11,x12,[x0]
 	ldp	x13,x14,[x0,#16]
@@ -1745,493 +1755,29 @@ sqr_382x:
 	stp	x21,x22,[x0,#64]
 	stp	x23,x24,[x0,#80]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldp	x23,x24,[x29,#48]
-	ldp	x25,x26,[x29,#64]
-	ldp	x27,x28,[x29,#80]
-	ldr	x29,[sp],#128
-	.inst	0xd50323bf
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldp	x23,x24,[x29,#6*__SIZEOF_POINTER__]
+	ldp	x25,x26,[x29,#8*__SIZEOF_POINTER__]
+	ldp	x27,x28,[x29,#10*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#16*__SIZEOF_POINTER__
+	hint	#AUTI_HINT
 	ret
 .size	sqr_382x,.-sqr_382x
-
-.globl	sqr_mont_382x
-.hidden	sqr_mont_382x
-.type	sqr_mont_382x,%function
-.align	5
-sqr_mont_382x:
-	.inst	0xd503233f
-	stp	x29,x30,[sp,#-128]!
-	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
-	stp	x23,x24,[sp,#48]
-	stp	x25,x26,[sp,#64]
-	stp	x27,x28,[sp,#80]
-	stp	x3,x0,[sp,#96]	// __mul_mont_384 wants them there
-	sub	sp,sp,#112		// space for two 384-bit vectors + word
-	mov	x4,x3		// adjust for missing b_ptr
-
-	ldp	x11,x12,[x1]
-	ldp	x13,x14,[x1,#16]
-	ldp	x15,x16,[x1,#32]
-
-	ldp	x17,x20,[x1,#48]
-	ldp	x21,x22,[x1,#64]
-	ldp	x23,x24,[x1,#80]
-
-	adds	x5,x11,x17	// t0 = a->re + a->im
-	adcs	x6,x12,x20
-	adcs	x7,x13,x21
-	adcs	x8,x14,x22
-	adcs	x9,x15,x23
-	adc	x10,x16,x24
-
-	subs	x19,x11,x17	// t1 = a->re - a->im
-	sbcs	x20,x12,x20
-	sbcs	x21,x13,x21
-	sbcs	x22,x14,x22
-	sbcs	x23,x15,x23
-	sbcs	x24,x16,x24
-	sbc	x25,xzr,xzr		// borrow flag as mask
-
-	stp	x5,x6,[sp]
-	stp	x7,x8,[sp,#16]
-	stp	x9,x10,[sp,#32]
-	stp	x19,x20,[sp,#48]
-	stp	x21,x22,[sp,#64]
-	stp	x23,x24,[sp,#80]
-	str	x25,[sp,#96]
-
-	ldp	x5,x6,[x2]
-	ldp	x7,x8,[x2,#16]
-	ldp	x9,x10,[x2,#32]
-
-	add	x2,x1,#48
-	bl	__mul_mont_383_nonred	// mul_mont_384(ret->im, a->re, a->im)
-
-	adds	x19,x11,x11	// add with itself
-	adcs	x20,x12,x12
-	adcs	x21,x13,x13
-	adcs	x22,x14,x14
-	adcs	x23,x15,x15
-	adc	x24,x16,x16
-
-	stp	x19,x20,[x2,#48]
-	stp	x21,x22,[x2,#64]
-	stp	x23,x24,[x2,#80]
-
-	ldp	x11,x12,[sp]
-	ldr	x17,[sp,#48]
-	ldp	x13,x14,[sp,#16]
-	ldp	x15,x16,[sp,#32]
-
-	add	x2,sp,#48
-	bl	__mul_mont_383_nonred	// mul_mont_384(ret->im, t0, t1)
-	ldr	x30,[x29,#8]
-
-	ldr	x25,[sp,#96]	// account for sign from a->re - a->im
-	ldp	x19,x20,[sp]
-	ldp	x21,x22,[sp,#16]
-	ldp	x23,x24,[sp,#32]
-
-	and	x19,x19,x25
-	and	x20,x20,x25
-	and	x21,x21,x25
-	and	x22,x22,x25
-	and	x23,x23,x25
-	and	x24,x24,x25
-
-	subs	x11,x11,x19
-	sbcs	x12,x12,x20
-	sbcs	x13,x13,x21
-	sbcs	x14,x14,x22
-	sbcs	x15,x15,x23
-	sbcs	x16,x16,x24
-	sbc	x25,xzr,xzr
-
-	and	x19,x5,x25
-	and	x20,x6,x25
-	and	x21,x7,x25
-	and	x22,x8,x25
-	and	x23,x9,x25
-	and	x24,x10,x25
-
-	adds	x11,x11,x19
-	adcs	x12,x12,x20
-	adcs	x13,x13,x21
-	adcs	x14,x14,x22
-	adcs	x15,x15,x23
-	adc	x16,x16,x24
-
-	stp	x11,x12,[x2]
-	stp	x13,x14,[x2,#16]
-	stp	x15,x16,[x2,#32]
-
-	add	sp,sp,#112
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldp	x23,x24,[x29,#48]
-	ldp	x25,x26,[x29,#64]
-	ldp	x27,x28,[x29,#80]
-	ldr	x29,[sp],#128
-	.inst	0xd50323bf
-	ret
-.size	sqr_mont_382x,.-sqr_mont_382x
-
-.type	__mul_mont_383_nonred,%function
-.align	5
-__mul_mont_383_nonred:
-	mul	x19,x11,x17
-	mul	x20,x12,x17
-	mul	x21,x13,x17
-	mul	x22,x14,x17
-	mul	x23,x15,x17
-	mul	x24,x16,x17
-	mul	x4,x4,x19
-
-	umulh	x26,x11,x17
-	umulh	x27,x12,x17
-	umulh	x28,x13,x17
-	umulh	x0,x14,x17
-	umulh	x1,x15,x17
-	umulh	x3,x16,x17
-
-	adds	x20,x20,x26
-	mul	x26,x5,x4
-	adcs	x21,x21,x27
-	mul	x27,x6,x4
-	adcs	x22,x22,x28
-	mul	x28,x7,x4
-	adcs	x23,x23,x0
-	mul	x0,x8,x4
-	adcs	x24,x24,x1
-	mul	x1,x9,x4
-	adc	x25,xzr,    x3
-	mul	x3,x10,x4
-	ldr	x17,[x2,8*1]
-	adds	x19,x19,x26
-	umulh	x26,x5,x4
-	adcs	x20,x20,x27
-	umulh	x27,x6,x4
-	adcs	x21,x21,x28
-	umulh	x28,x7,x4
-	adcs	x22,x22,x0
-	umulh	x0,x8,x4
-	adcs	x23,x23,x1
-	umulh	x1,x9,x4
-	adcs	x24,x24,x3
-	umulh	x3,x10,x4
-	adc	x25,x25,xzr
-
-	ldr	x4,[x29,#96]
-	adds	x19,x20,x26
-	mul	x26,x11,x17
-	adcs	x20,x21,x27
-	mul	x27,x12,x17
-	adcs	x21,x22,x28
-	mul	x28,x13,x17
-	adcs	x22,x23,x0
-	mul	x0,x14,x17
-	adcs	x23,x24,x1
-	mul	x1,x15,x17
-	adcs	x24,x25,x3
-	mul	x3,x16,x17
-	adc	x25,xzr,xzr
-
-	adds	x19,x19,x26
-	umulh	x26,x11,x17
-	adcs	x20,x20,x27
-	umulh	x27,x12,x17
-	adcs	x21,x21,x28
-	mul	x4,x4,x19
-	umulh	x28,x13,x17
-	adcs	x22,x22,x0
-	umulh	x0,x14,x17
-	adcs	x23,x23,x1
-	umulh	x1,x15,x17
-	adcs	x24,x24,x3
-	umulh	x3,x16,x17
-	adc	x25,x25,xzr
-
-	adds	x20,x20,x26
-	mul	x26,x5,x4
-	adcs	x21,x21,x27
-	mul	x27,x6,x4
-	adcs	x22,x22,x28
-	mul	x28,x7,x4
-	adcs	x23,x23,x0
-	mul	x0,x8,x4
-	adcs	x24,x24,x1
-	mul	x1,x9,x4
-	adc	x25,x25,x3
-	mul	x3,x10,x4
-	ldr	x17,[x2,8*2]
-	adds	x19,x19,x26
-	umulh	x26,x5,x4
-	adcs	x20,x20,x27
-	umulh	x27,x6,x4
-	adcs	x21,x21,x28
-	umulh	x28,x7,x4
-	adcs	x22,x22,x0
-	umulh	x0,x8,x4
-	adcs	x23,x23,x1
-	umulh	x1,x9,x4
-	adcs	x24,x24,x3
-	umulh	x3,x10,x4
-	adc	x25,x25,xzr
-
-	ldr	x4,[x29,#96]
-	adds	x19,x20,x26
-	mul	x26,x11,x17
-	adcs	x20,x21,x27
-	mul	x27,x12,x17
-	adcs	x21,x22,x28
-	mul	x28,x13,x17
-	adcs	x22,x23,x0
-	mul	x0,x14,x17
-	adcs	x23,x24,x1
-	mul	x1,x15,x17
-	adcs	x24,x25,x3
-	mul	x3,x16,x17
-	adc	x25,xzr,xzr
-
-	adds	x19,x19,x26
-	umulh	x26,x11,x17
-	adcs	x20,x20,x27
-	umulh	x27,x12,x17
-	adcs	x21,x21,x28
-	mul	x4,x4,x19
-	umulh	x28,x13,x17
-	adcs	x22,x22,x0
-	umulh	x0,x14,x17
-	adcs	x23,x23,x1
-	umulh	x1,x15,x17
-	adcs	x24,x24,x3
-	umulh	x3,x16,x17
-	adc	x25,x25,xzr
-
-	adds	x20,x20,x26
-	mul	x26,x5,x4
-	adcs	x21,x21,x27
-	mul	x27,x6,x4
-	adcs	x22,x22,x28
-	mul	x28,x7,x4
-	adcs	x23,x23,x0
-	mul	x0,x8,x4
-	adcs	x24,x24,x1
-	mul	x1,x9,x4
-	adc	x25,x25,x3
-	mul	x3,x10,x4
-	ldr	x17,[x2,8*3]
-	adds	x19,x19,x26
-	umulh	x26,x5,x4
-	adcs	x20,x20,x27
-	umulh	x27,x6,x4
-	adcs	x21,x21,x28
-	umulh	x28,x7,x4
-	adcs	x22,x22,x0
-	umulh	x0,x8,x4
-	adcs	x23,x23,x1
-	umulh	x1,x9,x4
-	adcs	x24,x24,x3
-	umulh	x3,x10,x4
-	adc	x25,x25,xzr
-
-	ldr	x4,[x29,#96]
-	adds	x19,x20,x26
-	mul	x26,x11,x17
-	adcs	x20,x21,x27
-	mul	x27,x12,x17
-	adcs	x21,x22,x28
-	mul	x28,x13,x17
-	adcs	x22,x23,x0
-	mul	x0,x14,x17
-	adcs	x23,x24,x1
-	mul	x1,x15,x17
-	adcs	x24,x25,x3
-	mul	x3,x16,x17
-	adc	x25,xzr,xzr
-
-	adds	x19,x19,x26
-	umulh	x26,x11,x17
-	adcs	x20,x20,x27
-	umulh	x27,x12,x17
-	adcs	x21,x21,x28
-	mul	x4,x4,x19
-	umulh	x28,x13,x17
-	adcs	x22,x22,x0
-	umulh	x0,x14,x17
-	adcs	x23,x23,x1
-	umulh	x1,x15,x17
-	adcs	x24,x24,x3
-	umulh	x3,x16,x17
-	adc	x25,x25,xzr
-
-	adds	x20,x20,x26
-	mul	x26,x5,x4
-	adcs	x21,x21,x27
-	mul	x27,x6,x4
-	adcs	x22,x22,x28
-	mul	x28,x7,x4
-	adcs	x23,x23,x0
-	mul	x0,x8,x4
-	adcs	x24,x24,x1
-	mul	x1,x9,x4
-	adc	x25,x25,x3
-	mul	x3,x10,x4
-	ldr	x17,[x2,8*4]
-	adds	x19,x19,x26
-	umulh	x26,x5,x4
-	adcs	x20,x20,x27
-	umulh	x27,x6,x4
-	adcs	x21,x21,x28
-	umulh	x28,x7,x4
-	adcs	x22,x22,x0
-	umulh	x0,x8,x4
-	adcs	x23,x23,x1
-	umulh	x1,x9,x4
-	adcs	x24,x24,x3
-	umulh	x3,x10,x4
-	adc	x25,x25,xzr
-
-	ldr	x4,[x29,#96]
-	adds	x19,x20,x26
-	mul	x26,x11,x17
-	adcs	x20,x21,x27
-	mul	x27,x12,x17
-	adcs	x21,x22,x28
-	mul	x28,x13,x17
-	adcs	x22,x23,x0
-	mul	x0,x14,x17
-	adcs	x23,x24,x1
-	mul	x1,x15,x17
-	adcs	x24,x25,x3
-	mul	x3,x16,x17
-	adc	x25,xzr,xzr
-
-	adds	x19,x19,x26
-	umulh	x26,x11,x17
-	adcs	x20,x20,x27
-	umulh	x27,x12,x17
-	adcs	x21,x21,x28
-	mul	x4,x4,x19
-	umulh	x28,x13,x17
-	adcs	x22,x22,x0
-	umulh	x0,x14,x17
-	adcs	x23,x23,x1
-	umulh	x1,x15,x17
-	adcs	x24,x24,x3
-	umulh	x3,x16,x17
-	adc	x25,x25,xzr
-
-	adds	x20,x20,x26
-	mul	x26,x5,x4
-	adcs	x21,x21,x27
-	mul	x27,x6,x4
-	adcs	x22,x22,x28
-	mul	x28,x7,x4
-	adcs	x23,x23,x0
-	mul	x0,x8,x4
-	adcs	x24,x24,x1
-	mul	x1,x9,x4
-	adc	x25,x25,x3
-	mul	x3,x10,x4
-	ldr	x17,[x2,8*5]
-	adds	x19,x19,x26
-	umulh	x26,x5,x4
-	adcs	x20,x20,x27
-	umulh	x27,x6,x4
-	adcs	x21,x21,x28
-	umulh	x28,x7,x4
-	adcs	x22,x22,x0
-	umulh	x0,x8,x4
-	adcs	x23,x23,x1
-	umulh	x1,x9,x4
-	adcs	x24,x24,x3
-	umulh	x3,x10,x4
-	adc	x25,x25,xzr
-
-	ldr	x4,[x29,#96]
-	adds	x19,x20,x26
-	mul	x26,x11,x17
-	adcs	x20,x21,x27
-	mul	x27,x12,x17
-	adcs	x21,x22,x28
-	mul	x28,x13,x17
-	adcs	x22,x23,x0
-	mul	x0,x14,x17
-	adcs	x23,x24,x1
-	mul	x1,x15,x17
-	adcs	x24,x25,x3
-	mul	x3,x16,x17
-	adc	x25,xzr,xzr
-
-	adds	x19,x19,x26
-	umulh	x26,x11,x17
-	adcs	x20,x20,x27
-	umulh	x27,x12,x17
-	adcs	x21,x21,x28
-	mul	x4,x4,x19
-	umulh	x28,x13,x17
-	adcs	x22,x22,x0
-	umulh	x0,x14,x17
-	adcs	x23,x23,x1
-	umulh	x1,x15,x17
-	adcs	x24,x24,x3
-	umulh	x3,x16,x17
-	adc	x25,x25,xzr
-
-	adds	x20,x20,x26
-	mul	x26,x5,x4
-	adcs	x21,x21,x27
-	mul	x27,x6,x4
-	adcs	x22,x22,x28
-	mul	x28,x7,x4
-	adcs	x23,x23,x0
-	mul	x0,x8,x4
-	adcs	x24,x24,x1
-	mul	x1,x9,x4
-	adc	x25,x25,x3
-	mul	x3,x10,x4
-	adds	x19,x19,x26
-	umulh	x26,x5,x4
-	adcs	x20,x20,x27
-	umulh	x27,x6,x4
-	adcs	x21,x21,x28
-	umulh	x28,x7,x4
-	adcs	x22,x22,x0
-	umulh	x0,x8,x4
-	adcs	x23,x23,x1
-	umulh	x1,x9,x4
-	adcs	x24,x24,x3
-	umulh	x3,x10,x4
-	adc	x25,x25,xzr
-	ldp	x4,x2,[x29,#96]		// pull r_ptr
-
-	adds	x11,x20,x26
-	adcs	x12,x21,x27
-	adcs	x13,x22,x28
-	adcs	x14,x23,x0
-	adcs	x15,x24,x1
-	adcs	x16,x25,x3
-
-	ret
-.size	__mul_mont_383_nonred,.-__mul_mont_383_nonred
 
 .globl	sgn0_pty_mont_384
 .hidden	sgn0_pty_mont_384
 .type	sgn0_pty_mont_384,%function
 .align	5
 sgn0_pty_mont_384:
-	.inst	0xd503233f
-	stp	x29,x30,[sp,#-128]!
+	hint	#PACI_HINT
+	stp	x29,x30,[sp,#-16*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
-	stp	x23,x24,[sp,#48]
-	stp	x25,x26,[sp,#64]
-	stp	x27,x28,[sp,#80]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
+	stp	x23,x24,[sp,#6*__SIZEOF_POINTER__]
+	stp	x25,x26,[sp,#8*__SIZEOF_POINTER__]
+	stp	x27,x28,[sp,#10*__SIZEOF_POINTER__]
 
 	mov	x4,x2
 	ldp	x5,x6,[x1]
@@ -2240,7 +1786,7 @@ sgn0_pty_mont_384:
 	mov	x1,x0
 
 	bl	__mul_by_1_mont_384
-	ldr	x30,[x29,#8]
+	ldr	x30,[x29,#__SIZEOF_POINTER__]
 
 	and	x0,x11,#1
 	adds	x11,x11,x11
@@ -2263,13 +1809,13 @@ sgn0_pty_mont_384:
 	and	x17,x17,#2
 	orr	x0,x0,x17
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldp	x23,x24,[x29,#48]
-	ldp	x25,x26,[x29,#64]
-	ldp	x27,x28,[x29,#80]
-	ldr	x29,[sp],#128
-	.inst	0xd50323bf
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldp	x23,x24,[x29,#6*__SIZEOF_POINTER__]
+	ldp	x25,x26,[x29,#8*__SIZEOF_POINTER__]
+	ldp	x27,x28,[x29,#10*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#16*__SIZEOF_POINTER__
+	hint	#AUTI_HINT
 	ret
 .size	sgn0_pty_mont_384,.-sgn0_pty_mont_384
 
@@ -2278,14 +1824,14 @@ sgn0_pty_mont_384:
 .type	sgn0_pty_mont_384x,%function
 .align	5
 sgn0_pty_mont_384x:
-	.inst	0xd503233f
-	stp	x29,x30,[sp,#-128]!
+	hint	#PACI_HINT
+	stp	x29,x30,[sp,#-16*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
-	stp	x23,x24,[sp,#48]
-	stp	x25,x26,[sp,#64]
-	stp	x27,x28,[sp,#80]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
+	stp	x23,x24,[sp,#6*__SIZEOF_POINTER__]
+	stp	x25,x26,[sp,#8*__SIZEOF_POINTER__]
+	stp	x27,x28,[sp,#10*__SIZEOF_POINTER__]
 
 	mov	x4,x2
 	ldp	x5,x6,[x1]
@@ -2323,7 +1869,7 @@ sgn0_pty_mont_384x:
 	orr	x2,x2,x17
 
 	bl	__mul_by_1_mont_384
-	ldr	x30,[x29,#8]
+	ldr	x30,[x29,#__SIZEOF_POINTER__]
 
 	and	x0,x11,#1
 	orr	x1,x11,x12
@@ -2361,12 +1907,22 @@ sgn0_pty_mont_384x:
 	and	x1,x1,#2
 	orr	x0,x1,x3		// pack sign and parity
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldp	x23,x24,[x29,#48]
-	ldp	x25,x26,[x29,#64]
-	ldp	x27,x28,[x29,#80]
-	ldr	x29,[sp],#128
-	.inst	0xd50323bf
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldp	x23,x24,[x29,#6*__SIZEOF_POINTER__]
+	ldp	x25,x26,[x29,#8*__SIZEOF_POINTER__]
+	ldp	x27,x28,[x29,#10*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#16*__SIZEOF_POINTER__
+	hint	#AUTI_HINT
 	ret
 .size	sgn0_pty_mont_384x,.-sgn0_pty_mont_384x
+
+#if defined(__ARM_FEATURE_BTI_DEFAULT) || defined(__ARM_FEATURE_PAC_DEFAULT)
+.section	.note.GNU-stack,"",@progbits
+.section	.note.gnu.property,"a",@note
+	.long	4,2f-1f,5
+	.byte	0x47,0x4E,0x55,0
+1:	.long	0xc0000000,4,3
+.align  3
+2:
+#endif

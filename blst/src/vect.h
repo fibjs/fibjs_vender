@@ -62,7 +62,7 @@ typedef unsigned char byte;
 typedef byte pow256[256/8];
 
 /*
- * Internal Boolean type, Bolean by value, hence safe to cast to or
+ * Internal Boolean type, Boolean by value, hence safe to cast to or
  * reinterpret as 'bool'.
  */
 typedef limb_t bool_t;
@@ -86,9 +86,7 @@ typedef limb_t bool_t;
 # define from_mont_384 fromx_mont_384
 # define sgn0_pty_mont_384 sgn0x_pty_mont_384
 # define sgn0_pty_mont_384x sgn0x_pty_mont_384x
-# define ct_inverse_mod_383 ctx_inverse_mod_383
-#elif defined(__BLST_NO_ASM__)
-# define ct_inverse_mod_383 ct_inverse_mod_384
+# define ct_inverse_mod_384 ctx_inverse_mod_384
 #endif
 
 void mul_mont_sparse_256(vec256 ret, const vec256 a, const vec256 b,
@@ -138,7 +136,7 @@ void cneg_mod_384(vec384 ret, const vec384 a, bool_t flag, const vec384 p);
 void lshift_mod_384(vec384 ret, const vec384 a, size_t count, const vec384 p);
 void rshift_mod_384(vec384 ret, const vec384 a, size_t count, const vec384 p);
 void div_by_2_mod_384(vec384 ret, const vec384 a, const vec384 p);
-void ct_inverse_mod_383(vec768 ret, const vec384 inp, const vec384 mod,
+void ct_inverse_mod_384(vec768 ret, const vec384 inp, const vec384 mod,
                                                       const vec384 modx);
 void ct_inverse_mod_256(vec512 ret, const vec256 inp, const vec256 mod,
                                                       const vec256 modx);
@@ -147,8 +145,6 @@ bool_t ct_is_square_mod_384(const vec384 inp, const vec384 mod);
 #if defined(__ADX__) /* e.g. -march=broadwell */ && !defined(__BLST_PORTABLE__)
 # define mul_mont_384x mulx_mont_384x
 # define sqr_mont_384x sqrx_mont_384x
-# define sqr_mont_382x sqrx_mont_382x
-# define sqr_n_mul_mont_384x sqrx_n_mul_mont_384x
 # define mul_382x mulx_382x
 # define sqr_382x sqrx_382x
 #endif
@@ -156,9 +152,6 @@ bool_t ct_is_square_mod_384(const vec384 inp, const vec384 mod);
 void mul_mont_384x(vec384x ret, const vec384x a, const vec384x b,
                    const vec384 p, limb_t n0);
 void sqr_mont_384x(vec384x ret, const vec384x a, const vec384 p, limb_t n0);
-void sqr_mont_382x(vec384x ret, const vec384x a, const vec384 p, limb_t n0);
-void sqr_n_mul_mont_384x(vec384x ret, const vec384x a, size_t count,
-                         const vec384 p, limb_t n0, const vec384x b);
 void mul_382x(vec768 ret[2], const vec384x a, const vec384x b, const vec384 p);
 void sqr_382x(vec768 ret[2], const vec384x a, const vec384 p);
 
@@ -214,11 +207,25 @@ typedef const void *uptr_t;
 # endif
 #endif
 
+#if defined(__GNUC__) || defined(__clang__)
+# define launder(var) __asm__ __volatile__("" : "+r"(var))
+#else
+# define launder(var)
+#endif
+
 static inline bool_t is_bit_set(const byte *v, size_t i)
-{   return (v[i/8] >> (i%8)) & 1;   }
+{
+    bool_t ret = (v[i/8] >> (i%8)) & 1;
+    launder(ret);
+    return ret;
+}
 
 static inline bool_t byte_is_zero(unsigned char c)
-{   return ((limb_t)(c) - 1) >> (LIMB_T_BITS - 1);   }
+{
+    limb_t ret = ((limb_t)(c) - 1) >> (LIMB_T_BITS - 1);
+    launder(ret);
+    return ret;
+}
 
 static inline bool_t bytes_are_zero(const unsigned char *a, size_t num)
 {
@@ -236,8 +243,11 @@ static inline void vec_cswap(void *restrict a, void *restrict b, size_t num,
 {
     limb_t ai, *ap = (limb_t *)a;
     limb_t bi, *bp = (limb_t *)b;
-    limb_t xorm, mask = (limb_t)0 - cbit;
+    limb_t xorm, mask;
     size_t i;
+
+    launder(cbit);
+    mask = (limb_t)0 - cbit;
 
     num /= sizeof(limb_t);
 
@@ -249,6 +259,7 @@ static inline void vec_cswap(void *restrict a, void *restrict b, size_t num,
 }
 
 /* ret = bit ? a : b */
+void vec_select_32(void *ret, const void *a, const void *b, bool_t sel_a);
 void vec_select_48(void *ret, const void *a, const void *b, bool_t sel_a);
 void vec_select_96(void *ret, const void *a, const void *b, bool_t sel_a);
 void vec_select_144(void *ret, const void *a, const void *b, bool_t sel_a);
@@ -257,8 +268,10 @@ void vec_select_288(void *ret, const void *a, const void *b, bool_t sel_a);
 static inline void vec_select(void *ret, const void *a, const void *b,
                               size_t num, bool_t sel_a)
 {
+    launder(sel_a);
 #ifndef __BLST_NO_ASM__
-    if (num == 48)          vec_select_48(ret, a, b, sel_a);
+    if (num == 32)          vec_select_32(ret, a, b, sel_a);
+    else if (num == 48)     vec_select_48(ret, a, b, sel_a);
     else if (num == 96)     vec_select_96(ret, a, b, sel_a);
     else if (num == 144)    vec_select_144(ret, a, b, sel_a);
     else if (num == 192)    vec_select_192(ret, a, b, sel_a);
@@ -267,7 +280,8 @@ static inline void vec_select(void *ret, const void *a, const void *b,
     if (0) ;
 #endif
     else {
-        limb_t bi, *rp = (limb_t *)ret;
+        limb_t bi;
+        volatile limb_t *rp = (limb_t *)ret;
         const limb_t *ap = (const limb_t *)a;
         const limb_t *bp = (const limb_t *)b;
         limb_t xorm, mask = (limb_t)0 - sel_a;
@@ -283,13 +297,23 @@ static inline void vec_select(void *ret, const void *a, const void *b,
 }
 
 static inline bool_t is_zero(limb_t l)
-{   return (~l & (l - 1)) >> (LIMB_T_BITS - 1);   }
+{
+    limb_t ret = (~l & (l - 1)) >> (LIMB_T_BITS - 1);
+    launder(ret);
+    return ret;
+}
 
 static inline bool_t vec_is_zero(const void *a, size_t num)
 {
     const limb_t *ap = (const limb_t *)a;
     limb_t acc;
     size_t i;
+
+#ifndef __BLST_NO_ASM__
+    bool_t vec_is_zero_16x(const void *a, size_t num);
+    if ((num & 15) == 0)
+        return vec_is_zero_16x(a, num);
+#endif
 
     num /= sizeof(limb_t);
 
@@ -305,6 +329,12 @@ static inline bool_t vec_is_equal(const void *a, const void *b, size_t num)
     const limb_t *bp = (const limb_t *)b;
     limb_t acc;
     size_t i;
+
+#ifndef __BLST_NO_ASM__
+    bool_t vec_is_equal_16x(const void *a, const void *b, size_t num);
+    if ((num & 15) == 0)
+        return vec_is_equal_16x(a, b, num);
+#endif
 
     num /= sizeof(limb_t);
 
@@ -343,9 +373,24 @@ static inline void vec_zero(void *ret, size_t num)
     for (i = 0; i < num; i++)
         rp[i] = 0;
 
-#if defined(__GNUC__) && !defined(__NVCC__)
-    asm volatile("" : : "r"(ret) : "memory");
+#if defined(__GNUC__) || defined(__clang__)
+    __asm__ __volatile__("" : : "r"(ret) : "memory");
 #endif
+}
+
+static inline void vec_czero(void *ret, size_t num, bool_t cbit)
+{
+    limb_t *rp = (limb_t *)ret;
+    size_t i;
+    limb_t mask;
+
+    launder(cbit);
+    mask = (limb_t)0 - (cbit^1);
+
+    num /= sizeof(limb_t);
+
+    for (i = 0; i < num; i++)
+        rp[i] &= mask;
 }
 
 /*
@@ -359,13 +404,13 @@ static inline void vec_zero(void *ret, size_t num)
 #if defined(__INTEL_COMPILER)
 # pragma warning(disable:167)
 # pragma warning(disable:556)
-#elif defined(__GNUC__) && !defined(__clang__)
+#elif defined(__GNUC__) && !defined(__clang__) && (__STDC_VERSION__-0) < 202311
 # pragma GCC diagnostic ignored "-Wpedantic"
 #elif defined(_MSC_VER)
 # pragma warning(disable: 4127 4189)
 #endif
 
-#if !defined(__wasm__)
+#if !defined(__wasm__) && __STDC_HOSTED__-0 != 0
 # include <stdlib.h>
 #endif
 

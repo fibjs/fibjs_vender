@@ -1,3 +1,11 @@
+#if defined(__ARM_FEATURE_PAC_DEFAULT) && __ARM_FEATURE_PAC_DEFAULT==2
+# define PACI_HINT 27
+# define AUTI_HINT 31
+#else
+# define PACI_HINT 25
+# define AUTI_HINT 29
+#endif
+
 //
 // Copyright Supranational LLC
 // Licensed under the Apache License, Version 2.0, see LICENSE for details.
@@ -10,11 +18,12 @@
 //
 // sha256_block procedure for ARMv8.
 //
-// This module is stripped of scalar code paths, with raionale that all
+// This module is stripped of scalar code paths, with rationale that all
 // known processors are NEON-capable.
 //
 // See original module at CRYPTOGAMS for further details.
 
+.comm	__blst_platform_cap,4
 .text
 
 .align	6
@@ -42,11 +51,13 @@
 .align	2
 .align	2
 .globl	blst_sha256_block_armv8
+.hidden	blst_sha256_block_armv8
 .type	blst_sha256_block_armv8,%function
 .align	6
 blst_sha256_block_armv8:
+	hint	#34
 .Lv8_entry:
-	stp	x29,x30,[sp,#-16]!
+	stp	x29,x30,[sp,#-2*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
 
 	ld1	{v0.4s,v1.4s},[x0]
@@ -177,14 +188,21 @@ blst_sha256_block_armv8:
 
 	st1	{v0.4s,v1.4s},[x0]
 
-	ldr	x29,[sp],#16
+	ldr	x29,[sp],#2*__SIZEOF_POINTER__
 	ret
 .size	blst_sha256_block_armv8,.-blst_sha256_block_armv8
 .globl	blst_sha256_block_data_order
+.hidden	blst_sha256_block_data_order
 .type	blst_sha256_block_data_order,%function
 .align	4
 blst_sha256_block_data_order:
-	stp	x29, x30, [sp, #-16]!
+	hint	#34
+	adrp	x16,__blst_platform_cap
+	ldr	w16,[x16,#:lo12:__blst_platform_cap]
+	tst	w16,#1
+	b.ne	.Lv8_entry
+
+	stp	x29, x30, [sp, #-2*__SIZEOF_POINTER__]!
 	mov	x29, sp
 	sub	sp,sp,#16*4
 
@@ -665,11 +683,11 @@ blst_sha256_block_data_order:
 	sub	x17,x17,#64
 	bne	.L_00_48
 
-	sub	x16,x16,#256		// rewind x16
+	sub	x16,x16,#256
 	cmp	x1,x2
-	mov	x17, #64
+	mov	x17, #-64
 	csel	x17, x17, xzr, eq
-	sub	x1,x1,x17			// avoid SEGV
+	add	x1,x1,x17
 	mov	x17,sp
 	add	w10,w10,w12
 	add	w3,w3,w15
@@ -1020,7 +1038,7 @@ blst_sha256_block_data_order:
 	b.ne	.L_00_48
 
 	ldr	x29,[x29]
-	add	sp,sp,#16*4+16
+	add	sp,sp,#16*4+2*__SIZEOF_POINTER__
 	ret
 .size	blst_sha256_block_data_order,.-blst_sha256_block_data_order
 .globl	blst_sha256_emit
@@ -1028,6 +1046,7 @@ blst_sha256_block_data_order:
 .type	blst_sha256_emit,%function
 .align	4
 blst_sha256_emit:
+	hint	#34
 	ldp	x4,x5,[x1]
 	ldp	x6,x7,[x1,#16]
 #ifndef	__AARCH64EB__
@@ -1056,6 +1075,7 @@ blst_sha256_emit:
 .type	blst_sha256_bcopy,%function
 .align	4
 blst_sha256_bcopy:
+	hint	#34
 .Loop_bcopy:
 	ldrb	w3,[x1],#1
 	sub	x2,x2,#1
@@ -1069,9 +1089,20 @@ blst_sha256_bcopy:
 .type	blst_sha256_hcopy,%function
 .align	4
 blst_sha256_hcopy:
+	hint	#34
 	ldp	x4,x5,[x1]
 	ldp	x6,x7,[x1,#16]
 	stp	x4,x5,[x0]
 	stp	x6,x7,[x0,#16]
 	ret
 .size	blst_sha256_hcopy,.-blst_sha256_hcopy
+
+#if defined(__ARM_FEATURE_BTI_DEFAULT) || defined(__ARM_FEATURE_PAC_DEFAULT)
+.section	.note.GNU-stack,"",@progbits
+.section	.note.gnu.property,"a",@note
+	.long	4,2f-1f,5
+	.byte	0x47,0x4E,0x55,0
+1:	.long	0xc0000000,4,3
+.align  3
+2:
+#endif

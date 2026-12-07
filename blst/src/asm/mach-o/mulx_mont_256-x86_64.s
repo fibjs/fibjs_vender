@@ -9,6 +9,7 @@ _mulx_mont_sparse_256:
 	.byte	0xf3,0x0f,0x1e,0xfa
 
 
+L$mul_mont_sparse_256$1:
 	pushq	%rbp
 .cfi_adjust_cfa_offset	8
 .cfi_offset	%rbp,-16
@@ -32,6 +33,9 @@ _mulx_mont_sparse_256:
 
 
 	movq	%rdx,%rbx
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	movq	0(%rdx),%rdx
 	movq	0(%rsi),%r14
 	movq	8(%rsi),%r15
@@ -58,7 +62,15 @@ _mulx_mont_sparse_256:
 	leaq	56(%rsp),%rsp
 .cfi_adjust_cfa_offset	-56
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 .cfi_endproc	
 
 
@@ -71,6 +83,7 @@ _sqrx_mont_sparse_256:
 	.byte	0xf3,0x0f,0x1e,0xfa
 
 
+L$sqr_mont_sparse_256$1:
 	pushq	%rbp
 .cfi_adjust_cfa_offset	8
 .cfi_offset	%rbp,-16
@@ -96,6 +109,9 @@ _sqrx_mont_sparse_256:
 	movq	%rsi,%rbx
 	movq	%rcx,%r8
 	movq	%rdx,%rcx
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	movq	0(%rsi),%rdx
 	movq	8(%rsi),%r15
 	movq	16(%rsi),%rbp
@@ -121,7 +137,15 @@ _sqrx_mont_sparse_256:
 	leaq	56(%rsp),%rsp
 .cfi_adjust_cfa_offset	-56
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 .cfi_endproc	
 
 
@@ -178,17 +202,14 @@ __mulx_mont_sparse_256:
 	mulxq	24+128(%rcx),%rbp,%r9
 	movq	16(%rbx),%rdx
 	adcxq	%rbp,%r13
-	adoxq	%r9,%r14
-	adcxq	%r10,%r14
-	adoxq	%r10,%r15
+	adoxq	%r10,%r9
+	adcxq	%r9,%r14
 	adcxq	%r10,%r15
-	adoxq	%r10,%r10
-	adcq	$0,%r10
 	movq	%rax,%r11
 	imulq	%r8,%rax
 
 
-	xorq	%rbp,%rbp
+	xorq	%r10,%r10
 	mulxq	0+128(%rsi),%rbp,%r9
 	adoxq	%rbp,%r12
 	adcxq	%r9,%r13
@@ -223,17 +244,14 @@ __mulx_mont_sparse_256:
 	mulxq	24+128(%rcx),%rbp,%r9
 	movq	24(%rbx),%rdx
 	adcxq	%rbp,%r14
-	adoxq	%r9,%r15
-	adcxq	%r11,%r15
-	adoxq	%r11,%r10
+	adoxq	%r11,%r9
+	adcxq	%r9,%r15
 	adcxq	%r11,%r10
-	adoxq	%r11,%r11
-	adcq	$0,%r11
 	movq	%rax,%r12
 	imulq	%r8,%rax
 
 
-	xorq	%rbp,%rbp
+	xorq	%r11,%r11
 	mulxq	0+128(%rsi),%rbp,%r9
 	adoxq	%rbp,%r13
 	adcxq	%r9,%r14
@@ -268,16 +286,13 @@ __mulx_mont_sparse_256:
 	mulxq	24+128(%rcx),%rbp,%r9
 	movq	%rax,%rdx
 	adcxq	%rbp,%r15
-	adoxq	%r9,%r10
-	adcxq	%r12,%r10
-	adoxq	%r12,%r11
+	adoxq	%r12,%r9
+	adcxq	%r9,%r10
 	adcxq	%r12,%r11
-	adoxq	%r12,%r12
-	adcq	$0,%r12
 	imulq	%r8,%rdx
 
 
-	xorq	%rbp,%rbp
+	xorq	%r12,%r12
 	mulxq	0+128(%rcx),%r13,%r9
 	adcxq	%rax,%r13
 	adoxq	%r9,%r14
@@ -294,11 +309,10 @@ __mulx_mont_sparse_256:
 	movq	%r14,%rdx
 	leaq	128(%rcx),%rcx
 	adcxq	%rbp,%r10
-	adoxq	%r9,%r11
+	adoxq	%r13,%r9
 	movq	%r15,%rax
-	adcxq	%r13,%r11
-	adoxq	%r13,%r12
-	adcq	$0,%r12
+	adcxq	%r9,%r11
+	adcxq	%r13,%r12
 
 
 
@@ -320,7 +334,15 @@ __mulx_mont_sparse_256:
 	movq	%r10,16(%rdi)
 	movq	%r11,24(%rdi)
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 .cfi_endproc
 
 .globl	_fromx_mont_256
@@ -332,6 +354,7 @@ _fromx_mont_256:
 	.byte	0xf3,0x0f,0x1e,0xfa
 
 
+L$from_mont_256$1:
 	pushq	%rbp
 .cfi_adjust_cfa_offset	8
 .cfi_offset	%rbp,-16
@@ -394,7 +417,15 @@ _fromx_mont_256:
 	leaq	56(%rsp),%rsp
 .cfi_adjust_cfa_offset	-56
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 .cfi_endproc	
 
 
@@ -407,6 +438,7 @@ _redcx_mont_256:
 	.byte	0xf3,0x0f,0x1e,0xfa
 
 
+L$redc_mont_256$1:
 	pushq	%rbp
 .cfi_adjust_cfa_offset	8
 .cfi_offset	%rbp,-16
@@ -475,7 +507,15 @@ _redcx_mont_256:
 	leaq	56(%rsp),%rsp
 .cfi_adjust_cfa_offset	-56
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 .cfi_endproc	
 
 
@@ -484,6 +524,9 @@ __mulx_by_1_mont_256:
 .cfi_startproc
 	.byte	0xf3,0x0f,0x1e,0xfa
 
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	movq	0(%rsi),%rax
 	movq	8(%rsi),%r11
 	movq	16(%rsi),%r12
@@ -614,6 +657,14 @@ __mulx_by_1_mont_256:
 	addq	%r11,%r10
 	adcq	$0,%rdx
 	movq	%rdx,%r11
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 .cfi_endproc
 

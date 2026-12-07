@@ -1,3 +1,5 @@
+ GBLA __SIZEOF_POINTER__
+__SIZEOF_POINTER__ SETA 64/8
 	AREA	|.text|,CODE,ALIGN=8,ARM64
 
 
@@ -5,27 +7,27 @@
 	EXPORT	|add_mod_384|[FUNC]
 	ALIGN	32
 |add_mod_384| PROC
-	DCDU	3573752639
-	stp	x29,x30,[sp,#-48]!
+	hint	#25
+	stp	x29,x30,[sp,#-6*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
 
 	ldp	x4,x5,[x3]
 	ldp	x6,x7,[x3,#16]
 	ldp	x8,x9,[x3,#32]
 
 	bl	__add_mod_384
-	ldr	x30,[sp,#8]
+	ldr	x30,[sp,#__SIZEOF_POINTER__]
 
 	stp	x10,x11,[x0]
 	stp	x12,x13,[x0,#16]
 	stp	x14,x15,[x0,#32]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldr	x29,[sp],#48
-	DCDU	3573752767
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#6*__SIZEOF_POINTER__
+	hint	#29
 	ret
 	ENDP
 
@@ -71,11 +73,11 @@
 	EXPORT	|add_mod_384x|[FUNC]
 	ALIGN	32
 |add_mod_384x| PROC
-	DCDU	3573752639
-	stp	x29,x30,[sp,#-48]!
+	hint	#25
+	stp	x29,x30,[sp,#-6*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
 
 	ldp	x4,x5,[x3]
 	ldp	x6,x7,[x3,#16]
@@ -90,16 +92,16 @@
 	stp	x14,x15,[x0,#32]
 
 	bl	__add_mod_384
-	ldr	x30,[sp,#8]
+	ldr	x30,[sp,#__SIZEOF_POINTER__]
 
 	stp	x10,x11,[x0,#48]
 	stp	x12,x13,[x0,#64]
 	stp	x14,x15,[x0,#80]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldr	x29,[sp],#48
-	DCDU	3573752767
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#6*__SIZEOF_POINTER__
+	hint	#29
 	ret
 	ENDP
 
@@ -108,11 +110,11 @@
 	EXPORT	|rshift_mod_384|[FUNC]
 	ALIGN	32
 |rshift_mod_384| PROC
-	DCDU	3573752639
-	stp	x29,x30,[sp,#-48]!
+	hint	#25
+	stp	x29,x30,[sp,#-6*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
 
 	ldp	x10,x11,[x1]
 	ldp	x12,x13,[x1,#16]
@@ -127,15 +129,15 @@
 	bl	__rshift_mod_384
 	cbnz	x2,|$Loop_rshift_mod_384|
 
-	ldr	x30,[sp,#8]
+	ldr	x30,[sp,#__SIZEOF_POINTER__]
 	stp	x10,x11,[x0]
 	stp	x12,x13,[x0,#16]
 	stp	x14,x15,[x0,#32]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldr	x29,[sp],#48
-	DCDU	3573752767
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#6*__SIZEOF_POINTER__
+	hint	#29
 	ret
 	ENDP
 
@@ -154,7 +156,7 @@
 	adcs	x13,x13,x20
 	and	x22,x22,x9
 	adcs	x14,x14,x21
-	extr	x10,x11,x10,#1	// a[0:5] >>= 1
+	extr	x10,x11,x10,#1
 	adcs	x15,x15,x22
 	extr	x11,x12,x11,#1
 	adc	x22,xzr,xzr
@@ -170,11 +172,11 @@
 	EXPORT	|div_by_2_mod_384|[FUNC]
 	ALIGN	32
 |div_by_2_mod_384| PROC
-	DCDU	3573752639
-	stp	x29,x30,[sp,#-48]!
+	hint	#25
+	stp	x29,x30,[sp,#-6*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
 
 	ldp	x10,x11,[x1]
 	ldp	x12,x13,[x1,#16]
@@ -186,15 +188,15 @@
 
 	bl	__rshift_mod_384
 
-	ldr	x30,[sp,#8]
+	ldr	x30,[sp,#__SIZEOF_POINTER__]
 	stp	x10,x11,[x0]
 	stp	x12,x13,[x0,#16]
 	stp	x14,x15,[x0,#32]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldr	x29,[sp],#48
-	DCDU	3573752767
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#6*__SIZEOF_POINTER__
+	hint	#29
 	ret
 	ENDP
 
@@ -203,11 +205,11 @@
 	EXPORT	|lshift_mod_384|[FUNC]
 	ALIGN	32
 |lshift_mod_384| PROC
-	DCDU	3573752639
-	stp	x29,x30,[sp,#-48]!
+	hint	#25
+	stp	x29,x30,[sp,#-6*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
 
 	ldp	x10,x11,[x1]
 	ldp	x12,x13,[x1,#16]
@@ -222,15 +224,15 @@
 	bl	__lshift_mod_384
 	cbnz	x2,|$Loop_lshift_mod_384|
 
-	ldr	x30,[sp,#8]
+	ldr	x30,[sp,#__SIZEOF_POINTER__]
 	stp	x10,x11,[x0]
 	stp	x12,x13,[x0,#16]
 	stp	x14,x15,[x0,#32]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldr	x29,[sp],#48
-	DCDU	3573752767
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#6*__SIZEOF_POINTER__
+	hint	#29
 	ret
 	ENDP
 
@@ -268,11 +270,11 @@
 	EXPORT	|mul_by_3_mod_384|[FUNC]
 	ALIGN	32
 |mul_by_3_mod_384| PROC
-	DCDU	3573752639
-	stp	x29,x30,[sp,#-48]!
+	hint	#25
+	stp	x29,x30,[sp,#-6*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
 
 	ldp	x10,x11,[x1]
 	ldp	x12,x13,[x1,#16]
@@ -289,16 +291,16 @@
 	ldp	x21,x22,[x1,#32]
 
 	bl	__add_mod_384_ab_are_loaded
-	ldr	x30,[sp,#8]
+	ldr	x30,[sp,#__SIZEOF_POINTER__]
 
 	stp	x10,x11,[x0]
 	stp	x12,x13,[x0,#16]
 	stp	x14,x15,[x0,#32]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldr	x29,[sp],#48
-	DCDU	3573752767
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#6*__SIZEOF_POINTER__
+	hint	#29
 	ret
 	ENDP
 
@@ -307,11 +309,11 @@
 	EXPORT	|mul_by_8_mod_384|[FUNC]
 	ALIGN	32
 |mul_by_8_mod_384| PROC
-	DCDU	3573752639
-	stp	x29,x30,[sp,#-48]!
+	hint	#25
+	stp	x29,x30,[sp,#-6*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
 
 	ldp	x10,x11,[x1]
 	ldp	x12,x13,[x1,#16]
@@ -324,16 +326,16 @@
 	bl	__lshift_mod_384
 	bl	__lshift_mod_384
 	bl	__lshift_mod_384
-	ldr	x30,[sp,#8]
+	ldr	x30,[sp,#__SIZEOF_POINTER__]
 
 	stp	x10,x11,[x0]
 	stp	x12,x13,[x0,#16]
 	stp	x14,x15,[x0,#32]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldr	x29,[sp],#48
-	DCDU	3573752767
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#6*__SIZEOF_POINTER__
+	hint	#29
 	ret
 	ENDP
 
@@ -342,11 +344,11 @@
 	EXPORT	|mul_by_3_mod_384x|[FUNC]
 	ALIGN	32
 |mul_by_3_mod_384x| PROC
-	DCDU	3573752639
-	stp	x29,x30,[sp,#-48]!
+	hint	#25
+	stp	x29,x30,[sp,#-6*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
 
 	ldp	x10,x11,[x1]
 	ldp	x12,x13,[x1,#16]
@@ -378,16 +380,16 @@
 	ldp	x21,x22,[x1,#80]
 
 	bl	__add_mod_384_ab_are_loaded
-	ldr	x30,[sp,#8]
+	ldr	x30,[sp,#__SIZEOF_POINTER__]
 
 	stp	x10,x11,[x0,#48]
 	stp	x12,x13,[x0,#64]
 	stp	x14,x15,[x0,#80]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldr	x29,[sp],#48
-	DCDU	3573752767
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#6*__SIZEOF_POINTER__
+	hint	#29
 	ret
 	ENDP
 
@@ -396,11 +398,11 @@
 	EXPORT	|mul_by_8_mod_384x|[FUNC]
 	ALIGN	32
 |mul_by_8_mod_384x| PROC
-	DCDU	3573752639
-	stp	x29,x30,[sp,#-48]!
+	hint	#25
+	stp	x29,x30,[sp,#-6*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
 
 	ldp	x10,x11,[x1]
 	ldp	x12,x13,[x1,#16]
@@ -424,16 +426,16 @@
 	bl	__lshift_mod_384
 	bl	__lshift_mod_384
 	bl	__lshift_mod_384
-	ldr	x30,[sp,#8]
+	ldr	x30,[sp,#__SIZEOF_POINTER__]
 
 	stp	x10,x11,[x0,#48]
 	stp	x12,x13,[x0,#64]
 	stp	x14,x15,[x0,#80]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldr	x29,[sp],#48
-	DCDU	3573752767
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#6*__SIZEOF_POINTER__
+	hint	#29
 	ret
 	ENDP
 
@@ -442,11 +444,11 @@
 	EXPORT	|cneg_mod_384|[FUNC]
 	ALIGN	32
 |cneg_mod_384| PROC
-	DCDU	3573752639
-	stp	x29,x30,[sp,#-48]!
+	hint	#25
+	stp	x29,x30,[sp,#-6*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
 
 	ldp	x10,x11,[x1]
 	ldp	x4,x5,[x3]
@@ -481,10 +483,10 @@
 	cseleq	x15,x15,x22
 	stp	x14,x15,[x0,#32]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldr	x29,[sp],#48
-	DCDU	3573752767
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#6*__SIZEOF_POINTER__
+	hint	#29
 	ret
 	ENDP
 
@@ -493,27 +495,27 @@
 	EXPORT	|sub_mod_384|[FUNC]
 	ALIGN	32
 |sub_mod_384| PROC
-	DCDU	3573752639
-	stp	x29,x30,[sp,#-48]!
+	hint	#25
+	stp	x29,x30,[sp,#-6*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
 
 	ldp	x4,x5,[x3]
 	ldp	x6,x7,[x3,#16]
 	ldp	x8,x9,[x3,#32]
 
 	bl	__sub_mod_384
-	ldr	x30,[sp,#8]
+	ldr	x30,[sp,#__SIZEOF_POINTER__]
 
 	stp	x10,x11,[x0]
 	stp	x12,x13,[x0,#16]
 	stp	x14,x15,[x0,#32]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldr	x29,[sp],#48
-	DCDU	3573752767
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#6*__SIZEOF_POINTER__
+	hint	#29
 	ret
 	ENDP
 
@@ -556,11 +558,11 @@
 	EXPORT	|sub_mod_384x|[FUNC]
 	ALIGN	32
 |sub_mod_384x| PROC
-	DCDU	3573752639
-	stp	x29,x30,[sp,#-48]!
+	hint	#25
+	stp	x29,x30,[sp,#-6*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
 
 	ldp	x4,x5,[x3]
 	ldp	x6,x7,[x3,#16]
@@ -575,16 +577,16 @@
 	stp	x14,x15,[x0,#32]
 
 	bl	__sub_mod_384
-	ldr	x30,[sp,#8]
+	ldr	x30,[sp,#__SIZEOF_POINTER__]
 
 	stp	x10,x11,[x0,#48]
 	stp	x12,x13,[x0,#64]
 	stp	x14,x15,[x0,#80]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldr	x29,[sp],#48
-	DCDU	3573752767
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#6*__SIZEOF_POINTER__
+	hint	#29
 	ret
 	ENDP
 
@@ -593,18 +595,18 @@
 	EXPORT	|mul_by_1_plus_i_mod_384x|[FUNC]
 	ALIGN	32
 |mul_by_1_plus_i_mod_384x| PROC
-	DCDU	3573752639
-	stp	x29,x30,[sp,#-48]!
+	hint	#25
+	stp	x29,x30,[sp,#-6*__SIZEOF_POINTER__]!
 	add	x29,sp,#0
-	stp	x19,x20,[sp,#16]
-	stp	x21,x22,[sp,#32]
+	stp	x19,x20,[sp,#2*__SIZEOF_POINTER__]
+	stp	x21,x22,[sp,#4*__SIZEOF_POINTER__]
 
 	ldp	x4,x5,[x2]
 	ldp	x6,x7,[x2,#16]
 	ldp	x8,x9,[x2,#32]
 	add	x2,x1,#48
 
-	bl	__sub_mod_384			// a->re - a->im
+	bl	__sub_mod_384
 
 	ldp	x16,x17,[x1]
 	ldp	x19,x20,[x1,#16]
@@ -616,17 +618,17 @@
 	stp	x14,x15,[x0,#32]
 	ldp	x14,x15,[x1,#80]
 
-	bl	__add_mod_384_ab_are_loaded	// a->re + a->im
-	ldr	x30,[sp,#8]
+	bl	__add_mod_384_ab_are_loaded
+	ldr	x30,[sp,#__SIZEOF_POINTER__]
 
 	stp	x10,x11,[x0,#48]
 	stp	x12,x13,[x0,#64]
 	stp	x14,x15,[x0,#80]
 
-	ldp	x19,x20,[x29,#16]
-	ldp	x21,x22,[x29,#32]
-	ldr	x29,[sp],#48
-	DCDU	3573752767
+	ldp	x19,x20,[x29,#2*__SIZEOF_POINTER__]
+	ldp	x21,x22,[x29,#4*__SIZEOF_POINTER__]
+	ldr	x29,[sp],#6*__SIZEOF_POINTER__
+	hint	#29
 	ret
 	ENDP
 
@@ -635,6 +637,7 @@
 	EXPORT	|sgn0_pty_mod_384|[FUNC]
 	ALIGN	32
 |sgn0_pty_mod_384| PROC
+	hint	#34
 	ldp	x10,x11,[x0]
 	ldp	x12,x13,[x0,#16]
 	ldp	x14,x15,[x0,#32]
@@ -672,6 +675,7 @@
 	EXPORT	|sgn0_pty_mod_384x|[FUNC]
 	ALIGN	32
 |sgn0_pty_mod_384x| PROC
+	hint	#34
 	ldp	x10,x11,[x0]
 	ldp	x12,x13,[x0,#16]
 	ldp	x14,x15,[x0,#32]
@@ -744,8 +748,23 @@
 
 	and	x3,x3,#1
 	and	x1,x1,#2
-	orr	x0,x1,x3	// pack sign and parity
+	orr	x0,x1,x3
 
+	ret
+	ENDP
+
+
+	EXPORT	|vec_select_32|[FUNC]
+	ALIGN	32
+|vec_select_32| PROC
+	hint	#34
+	dup	v6.2d, x3
+	ld1	{v0.2d, v1.2d}, [x1]
+	cmeq	v6.2d, v6.2d, #0
+	ld1	{v3.2d, v4.2d}, [x2]
+	bit	v0.16b, v3.16b, v6.16b
+	bit	v1.16b, v4.16b, v6.16b
+	st1	{v0.2d, v1.2d}, [x0]
 	ret
 	ENDP
 
@@ -753,6 +772,7 @@
 	EXPORT	|vec_select_48|[FUNC]
 	ALIGN	32
 |vec_select_48| PROC
+	hint	#34
 	dup	v6.2d, x3
 	ld1	{v0.2d, v1.2d, v2.2d}, [x1],#48
 	cmeq	v6.2d, v6.2d, #0
@@ -768,6 +788,7 @@
 	EXPORT	|vec_select_96|[FUNC]
 	ALIGN	32
 |vec_select_96| PROC
+	hint	#34
 	dup	v6.2d, x3
 	ld1	{v0.2d, v1.2d, v2.2d}, [x1],#48
 	cmeq	v6.2d, v6.2d, #0
@@ -789,6 +810,7 @@
 	EXPORT	|vec_select_192|[FUNC]
 	ALIGN	32
 |vec_select_192| PROC
+	hint	#34
 	dup	v6.2d, x3
 	ld1	{v0.2d, v1.2d, v2.2d}, [x1],#48
 	cmeq	v6.2d, v6.2d, #0
@@ -822,6 +844,7 @@
 	EXPORT	|vec_select_144|[FUNC]
 	ALIGN	32
 |vec_select_144| PROC
+	hint	#34
 	dup	v6.2d, x3
 	ld1	{v0.2d, v1.2d, v2.2d}, [x1],#48
 	cmeq	v6.2d, v6.2d, #0
@@ -849,6 +872,7 @@
 	EXPORT	|vec_select_288|[FUNC]
 	ALIGN	32
 |vec_select_288| PROC
+	hint	#34
 	dup	v6.2d, x3
 	ld1	{v0.2d, v1.2d, v2.2d}, [x1],#48
 	cmeq	v6.2d, v6.2d, #0
@@ -894,6 +918,7 @@
 	EXPORT	|vec_prefetch|[FUNC]
 	ALIGN	32
 |vec_prefetch| PROC
+	hint	#34
 	add	x1, x1, x0
 	sub	x1, x1, #1
 	mov	x2, #64
@@ -927,6 +952,62 @@
 	cmp	x0, x1
 	cselhi	x0,x1,x0
 	prfm	pldl1keep, [x0]
+	ret
+	ENDP
+
+
+	EXPORT	|vec_is_zero_16x|[FUNC]
+	ALIGN	32
+|vec_is_zero_16x| PROC
+	hint	#34
+	ld1	{v0.2d}, [x0], #16
+	lsr	x1, x1, #4
+	sub	x1, x1, #1
+	cbz	x1, |$Loop_is_zero_done|
+
+|$Loop_is_zero|
+	ld1	{v1.2d}, [x0], #16
+	orr	v0.16b, v0.16b, v1.16b
+	sub	x1, x1, #1
+	cbnz	x1, |$Loop_is_zero|
+
+|$Loop_is_zero_done|
+	dup	v1.2d, v0.d[1]
+	orr	v0.16b, v0.16b, v1.16b
+	umov	x1, v0.d[0]
+	mov	x0, #1
+	cmp	x1, #0
+	cseleq	x0,x0,xzr
+	ret
+	ENDP
+
+
+	EXPORT	|vec_is_equal_16x|[FUNC]
+	ALIGN	32
+|vec_is_equal_16x| PROC
+	hint	#34
+	ld1	{v0.2d}, [x0], #16
+	ld1	{v1.2d}, [x1], #16
+	lsr	x2, x2, #4
+	eor	v0.16b, v0.16b, v1.16b
+
+|$Loop_is_equal|
+	sub	x2, x2, #1
+	cbz	x2, |$Loop_is_equal_done|
+	ld1	{v1.2d}, [x0], #16
+	ld1	{v2.2d}, [x1], #16
+	eor	v1.16b, v1.16b, v2.16b
+	orr	v0.16b, v0.16b, v1.16b
+	b	|$Loop_is_equal|
+	nop
+
+|$Loop_is_equal_done|
+	dup	v1.2d, v0.d[1]
+	orr	v0.16b, v0.16b, v1.16b
+	umov	x1, v0.d[0]
+	mov	x0, #1
+	cmp	x1, #0
+	cseleq	x0,x0,xzr
 	ret
 	ENDP
 	END

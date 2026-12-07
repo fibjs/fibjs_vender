@@ -6,9 +6,9 @@
 
 
 
-.def	__sub_mod_384x384;	.scl 3;	.type 32;	.endef
+.def	__subx_mod_384x384;	.scl 3;	.type 32;	.endef
 .p2align	5
-__sub_mod_384x384:
+__subx_mod_384x384:
 	.byte	0xf3,0x0f,0x1e,0xfa
 
 	movq	0(%rsi),%r8
@@ -70,14 +70,25 @@ __sub_mod_384x384:
 	movq	%rbp,80(%rdi)
 	movq	%rsi,88(%rdi)
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 
-.def	__add_mod_384;	.scl 3;	.type 32;	.endef
+.def	__addx_mod_384;	.scl 3;	.type 32;	.endef
 .p2align	5
-__add_mod_384:
+__addx_mod_384:
 	.byte	0xf3,0x0f,0x1e,0xfa
 
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	movq	0(%rsi),%r8
 	movq	8(%rsi),%r9
 	movq	16(%rsi),%r10
@@ -120,14 +131,25 @@ __add_mod_384:
 	movq	%r12,32(%rdi)
 	movq	%r13,40(%rdi)
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 
-.def	__sub_mod_384;	.scl 3;	.type 32;	.endef
+.def	__subx_mod_384;	.scl 3;	.type 32;	.endef
 .p2align	5
-__sub_mod_384:
+__subx_mod_384:
 	.byte	0xf3,0x0f,0x1e,0xfa
 
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	movq	0(%rsi),%r8
 	movq	8(%rsi),%r9
 	movq	16(%rsi),%r10
@@ -135,7 +157,7 @@ __sub_mod_384:
 	movq	32(%rsi),%r12
 	movq	40(%rsi),%r13
 
-__sub_mod_384_a_is_loaded:
+__subx_mod_384_a_is_loaded:
 	subq	0(%rdx),%r8
 	movq	0(%rcx),%r14
 	sbbq	8(%rdx),%r9
@@ -170,7 +192,15 @@ __sub_mod_384_a_is_loaded:
 	movq	%r12,32(%rdi)
 	movq	%r13,40(%rdi)
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 .globl	mulx_mont_384x
 
@@ -182,13 +212,14 @@ mulx_mont_384x:
 	movq	%rsi,16(%rsp)
 	movq	%rsp,%r11
 .LSEH_begin_mulx_mont_384x:
+
+
 	movq	%rcx,%rdi
 	movq	%rdx,%rsi
 	movq	%r8,%rdx
 	movq	%r9,%rcx
 	movq	40(%rsp),%r8
-
-
+mul_mont_384x$1:
 	pushq	%rbp
 
 	pushq	%rbx
@@ -217,6 +248,9 @@ mulx_mont_384x:
 
 
 	leaq	40(%rsp),%rdi
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	call	__mulx_384
 
 
@@ -230,12 +264,18 @@ mulx_mont_384x:
 	leaq	(%rbx),%rsi
 	leaq	-48(%rbx),%rdx
 	leaq	40+192+48(%rsp),%rdi
-	call	__add_mod_384
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
+	call	__addx_mod_384
 
 	movq	24(%rsp),%rsi
 	leaq	48(%rsi),%rdx
 	leaq	-48(%rdi),%rdi
-	call	__add_mod_384
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
+	call	__addx_mod_384
 
 	leaq	(%rdi),%rbx
 	leaq	48(%rdi),%rsi
@@ -245,17 +285,20 @@ mulx_mont_384x:
 	leaq	(%rdi),%rsi
 	leaq	40(%rsp),%rdx
 	movq	8(%rsp),%rcx
-	call	__sub_mod_384x384
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
+	call	__subx_mod_384x384
 
 	leaq	(%rdi),%rsi
 	leaq	-96(%rdi),%rdx
-	call	__sub_mod_384x384
+	call	__subx_mod_384x384
 
 
 	leaq	40(%rsp),%rsi
 	leaq	40+96(%rsp),%rdx
 	leaq	40(%rsp),%rdi
-	call	__sub_mod_384x384
+	call	__subx_mod_384x384
 
 	leaq	(%rcx),%rbx
 
@@ -264,14 +307,14 @@ mulx_mont_384x:
 	movq	0(%rsp),%rcx
 	movq	32(%rsp),%rdi
 	call	__mulx_by_1_mont_384
-	call	__redc_tail_mont_384
+	call	__redx_tail_mont_384
 
 
 	leaq	40+192(%rsp),%rsi
 	movq	0(%rsp),%rcx
 	leaq	48(%rdi),%rdi
 	call	__mulx_by_1_mont_384
-	call	__redc_tail_mont_384
+	call	__redx_tail_mont_384
 
 	leaq	328(%rsp),%r8
 	movq	0(%r8),%r15
@@ -292,7 +335,15 @@ mulx_mont_384x:
 	mov	8(%rsp),%rdi
 	mov	16(%rsp),%rsi
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 .LSEH_end_mulx_mont_384x:
 .globl	sqrx_mont_384x
@@ -305,12 +356,13 @@ sqrx_mont_384x:
 	movq	%rsi,16(%rsp)
 	movq	%rsp,%r11
 .LSEH_begin_sqrx_mont_384x:
+
+
 	movq	%rcx,%rdi
 	movq	%rdx,%rsi
 	movq	%r8,%rdx
 	movq	%r9,%rcx
-
-
+sqr_mont_384x$1:
 	pushq	%rbp
 
 	pushq	%rbx
@@ -337,18 +389,21 @@ sqrx_mont_384x:
 
 	leaq	48(%rsi),%rdx
 	leaq	32(%rsp),%rdi
-	call	__add_mod_384
+	call	__addx_mod_384
 
 
 	movq	24(%rsp),%rsi
 	leaq	48(%rsi),%rdx
 	leaq	32+48(%rsp),%rdi
-	call	__sub_mod_384
+	call	__subx_mod_384
 
 
 	movq	24(%rsp),%rsi
 	leaq	48(%rsi),%rbx
 
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	movq	48(%rsi),%rdx
 	movq	0(%rsi),%r14
 	movq	8(%rsi),%r15
@@ -431,7 +486,15 @@ sqrx_mont_384x:
 	mov	8(%rsp),%rdi
 	mov	16(%rsp),%rsi
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 .LSEH_end_sqrx_mont_384x:
 
@@ -445,12 +508,13 @@ mulx_382x:
 	movq	%rsi,16(%rsp)
 	movq	%rsp,%r11
 .LSEH_begin_mulx_382x:
+
+
 	movq	%rcx,%rdi
 	movq	%rdx,%rsi
 	movq	%r8,%rdx
 	movq	%r9,%rcx
-
-
+mul_382x$1:
 	pushq	%rbp
 
 	pushq	%rbx
@@ -475,6 +539,9 @@ mulx_382x:
 	movq	%rcx,24(%rsp)
 
 
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	movq	0(%rsi),%r8
 	movq	8(%rsi),%r9
 	movq	16(%rsi),%r10
@@ -527,6 +594,9 @@ mulx_382x:
 	movq	0(%rsp),%rsi
 	movq	8(%rsp),%rbx
 	leaq	-96(%rdi),%rdi
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	call	__mulx_384
 
 
@@ -540,18 +610,21 @@ mulx_382x:
 	leaq	32(%rsp),%rdx
 	movq	24(%rsp),%rcx
 	movq	%rsi,%rdi
-	call	__sub_mod_384x384
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
+	call	__subx_mod_384x384
 
 
 	leaq	0(%rdi),%rsi
 	leaq	-96(%rdi),%rdx
-	call	__sub_mod_384x384
+	call	__subx_mod_384x384
 
 
 	leaq	-96(%rdi),%rsi
 	leaq	32(%rsp),%rdx
 	leaq	-96(%rdi),%rdi
-	call	__sub_mod_384x384
+	call	__subx_mod_384x384
 
 	leaq	136(%rsp),%r8
 	movq	0(%r8),%r15
@@ -572,7 +645,15 @@ mulx_382x:
 	mov	8(%rsp),%rdi
 	mov	16(%rsp),%rsi
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 .LSEH_end_mulx_382x:
 .globl	sqrx_382x
@@ -585,11 +666,12 @@ sqrx_382x:
 	movq	%rsi,16(%rsp)
 	movq	%rsp,%r11
 .LSEH_begin_sqrx_382x:
+
+
 	movq	%rcx,%rdi
 	movq	%rdx,%rsi
 	movq	%r8,%rdx
-
-
+sqr_382x$1:
 	pushq	%rbp
 
 	pushq	%rbx
@@ -610,6 +692,9 @@ sqrx_382x:
 	movq	%rdx,%rcx
 
 
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	movq	0(%rsi),%r14
 	movq	8(%rsi),%r15
 	movq	16(%rsi),%rax
@@ -640,7 +725,7 @@ sqrx_382x:
 
 	leaq	48(%rsi),%rdx
 	leaq	48(%rdi),%rdi
-	call	__sub_mod_384_a_is_loaded
+	call	__subx_mod_384_a_is_loaded
 
 
 	leaq	(%rdi),%rsi
@@ -652,6 +737,9 @@ sqrx_382x:
 	movq	(%rsp),%rsi
 	leaq	48(%rsi),%rbx
 	leaq	96(%rdi),%rdi
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	call	__mulx_384
 
 	movq	0(%rdi),%r8
@@ -709,7 +797,15 @@ sqrx_382x:
 	mov	8(%rsp),%rdi
 	mov	16(%rsp),%rsi
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 .LSEH_end_sqrx_382x:
 .globl	mulx_384
@@ -722,11 +818,12 @@ mulx_384:
 	movq	%rsi,16(%rsp)
 	movq	%rsp,%r11
 .LSEH_begin_mulx_384:
+
+
 	movq	%rcx,%rdi
 	movq	%rdx,%rsi
 	movq	%r8,%rdx
-
-
+mul_384$1:
 	pushq	%rbp
 
 	pushq	%rbx
@@ -743,6 +840,9 @@ mulx_384:
 
 
 	movq	%rdx,%rbx
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	call	__mulx_384
 
 	movq	0(%rsp),%r15
@@ -763,7 +863,15 @@ mulx_384:
 	mov	8(%rsp),%rdi
 	mov	16(%rsp),%rsi
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 .LSEH_end_mulx_384:
 
@@ -938,7 +1046,15 @@ __mulx_384:
 	movq	%r12,80(%rdi)
 	movq	%r13,88(%rdi)
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 .globl	sqrx_384
 
@@ -950,10 +1066,11 @@ sqrx_384:
 	movq	%rsi,16(%rsp)
 	movq	%rsp,%r11
 .LSEH_begin_sqrx_384:
+
+
 	movq	%rcx,%rdi
 	movq	%rdx,%rsi
-
-
+sqr_384$1:
 	pushq	%rbp
 
 	pushq	%rbx
@@ -971,6 +1088,9 @@ sqrx_384:
 .LSEH_body_sqrx_384:
 
 
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	call	__sqrx_384
 
 	movq	8(%rsp),%r15
@@ -991,7 +1111,15 @@ sqrx_384:
 	mov	8(%rsp),%rdi
 	mov	16(%rsp),%rsi
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 .LSEH_end_sqrx_384:
 .def	__sqrx_384;	.scl 3;	.type 32;	.endef
@@ -1130,7 +1258,15 @@ __sqrx_384:
 	movq	%rbx,80(%rdi)
 	movq	%rbp,88(%rdi)
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 
 
@@ -1145,12 +1281,13 @@ redcx_mont_384:
 	movq	%rsi,16(%rsp)
 	movq	%rsp,%r11
 .LSEH_begin_redcx_mont_384:
+
+
 	movq	%rcx,%rdi
 	movq	%rdx,%rsi
 	movq	%r8,%rdx
 	movq	%r9,%rcx
-
-
+redc_mont_384$1:
 	pushq	%rbp
 
 	pushq	%rbx
@@ -1169,8 +1306,11 @@ redcx_mont_384:
 
 
 	movq	%rdx,%rbx
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	call	__mulx_by_1_mont_384
-	call	__redc_tail_mont_384
+	call	__redx_tail_mont_384
 
 	movq	8(%rsp),%r15
 
@@ -1190,7 +1330,15 @@ redcx_mont_384:
 	mov	8(%rsp),%rdi
 	mov	16(%rsp),%rsi
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 .LSEH_end_redcx_mont_384:
 
@@ -1207,12 +1355,13 @@ fromx_mont_384:
 	movq	%rsi,16(%rsp)
 	movq	%rsp,%r11
 .LSEH_begin_fromx_mont_384:
+
+
 	movq	%rcx,%rdi
 	movq	%rdx,%rsi
 	movq	%r8,%rdx
 	movq	%r9,%rcx
-
-
+from_mont_384$1:
 	pushq	%rbp
 
 	pushq	%rbx
@@ -1231,6 +1380,9 @@ fromx_mont_384:
 
 
 	movq	%rdx,%rbx
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	call	__mulx_by_1_mont_384
 
 
@@ -1281,7 +1433,15 @@ fromx_mont_384:
 	mov	8(%rsp),%rdi
 	mov	16(%rsp),%rsi
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 .LSEH_end_fromx_mont_384:
 .def	__mulx_by_1_mont_384;	.scl 3;	.type 32;	.endef
@@ -1470,12 +1630,20 @@ __mulx_by_1_mont_384:
 	adcxq	%rax,%r10
 	adoxq	%r11,%rbp
 	adcxq	%rbp,%r11
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 
-.def	__redc_tail_mont_384;	.scl 3;	.type 32;	.endef
+.def	__redx_tail_mont_384;	.scl 3;	.type 32;	.endef
 .p2align	5
-__redc_tail_mont_384:
+__redx_tail_mont_384:
 	.byte	0xf3,0x0f,0x1e,0xfa
 
 	addq	48(%rsi),%r14
@@ -1517,7 +1685,15 @@ __redc_tail_mont_384:
 	movq	%r10,32(%rdi)
 	movq	%r11,40(%rdi)
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 
 .globl	sgn0x_pty_mont_384
@@ -1530,11 +1706,12 @@ sgn0x_pty_mont_384:
 	movq	%rsi,16(%rsp)
 	movq	%rsp,%r11
 .LSEH_begin_sgn0x_pty_mont_384:
+
+
 	movq	%rcx,%rdi
 	movq	%rdx,%rsi
 	movq	%r8,%rdx
-
-
+sgn0_pty_mont_384$1:
 	pushq	%rbp
 
 	pushq	%rbx
@@ -1555,6 +1732,9 @@ sgn0x_pty_mont_384:
 	movq	%rsi,%rbx
 	leaq	0(%rdi),%rsi
 	movq	%rdx,%rcx
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	call	__mulx_by_1_mont_384
 
 	xorq	%rax,%rax
@@ -1598,7 +1778,15 @@ sgn0x_pty_mont_384:
 	mov	8(%rsp),%rdi
 	mov	16(%rsp),%rsi
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 .LSEH_end_sgn0x_pty_mont_384:
 
@@ -1612,11 +1800,12 @@ sgn0x_pty_mont_384x:
 	movq	%rsi,16(%rsp)
 	movq	%rsp,%r11
 .LSEH_begin_sgn0x_pty_mont_384x:
+
+
 	movq	%rcx,%rdi
 	movq	%rdx,%rsi
 	movq	%r8,%rdx
-
-
+sgn0_pty_mont_384x$1:
 	pushq	%rbp
 
 	pushq	%rbx
@@ -1637,6 +1826,9 @@ sgn0x_pty_mont_384x:
 	movq	%rsi,%rbx
 	leaq	48(%rdi),%rsi
 	movq	%rdx,%rcx
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	call	__mulx_by_1_mont_384
 
 	movq	%r14,%r12
@@ -1730,7 +1922,15 @@ sgn0x_pty_mont_384x:
 	mov	8(%rsp),%rdi
 	mov	16(%rsp),%rsi
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 .LSEH_end_sgn0x_pty_mont_384x:
 .globl	mulx_mont_384
@@ -1743,13 +1943,14 @@ mulx_mont_384:
 	movq	%rsi,16(%rsp)
 	movq	%rsp,%r11
 .LSEH_begin_mulx_mont_384:
+
+
 	movq	%rcx,%rdi
 	movq	%rdx,%rsi
 	movq	%r8,%rdx
 	movq	%r9,%rcx
 	movq	40(%rsp),%r8
-
-
+mul_mont_384$1:
 	pushq	%rbp
 
 	pushq	%rbx
@@ -1768,6 +1969,9 @@ mulx_mont_384:
 
 
 	movq	%rdx,%rbx
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	movq	0(%rdx),%rdx
 	movq	0(%rsi),%r14
 	movq	8(%rsi),%r15
@@ -1801,7 +2005,15 @@ mulx_mont_384:
 	mov	8(%rsp),%rdi
 	mov	16(%rsp),%rsi
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 .LSEH_end_mulx_mont_384:
 .def	__mulx_mont_384;	.scl 3;	.type 32;	.endef
@@ -1852,8 +2064,8 @@ __mulx_mont_384:
 	mulxq	40+128(%rsi),%rdi,%rbp
 	movq	%r8,%rdx
 	adoxq	%rdi,%r14
-	adcxq	%rbp,%r15
-	adoxq	%rax,%r15
+	adcxq	%rax,%rbp
+	adoxq	%rbp,%r15
 	adoxq	%rax,%rax
 
 
@@ -1881,11 +2093,9 @@ __mulx_mont_384:
 	mulxq	40+128(%rcx),%rdi,%rbp
 	movq	16(%rbx),%rdx
 	adcxq	%rdi,%r13
-	adoxq	%rbp,%r14
-	adcxq	%r8,%r14
-	adoxq	%r8,%r15
+	adoxq	%r8,%rbp
+	adcxq	%rbp,%r14
 	adcxq	%r8,%r15
-	adoxq	%r8,%rax
 	adcxq	%r8,%rax
 	movq	%r9,16(%rsp)
 	imulq	8(%rsp),%r9
@@ -1915,8 +2125,8 @@ __mulx_mont_384:
 	mulxq	40+128(%rsi),%rdi,%rbp
 	movq	%r9,%rdx
 	adoxq	%rdi,%r15
-	adcxq	%rbp,%rax
-	adoxq	%r8,%rax
+	adcxq	%r8,%rbp
+	adoxq	%rbp,%rax
 	adoxq	%r8,%r8
 
 
@@ -1944,11 +2154,9 @@ __mulx_mont_384:
 	mulxq	40+128(%rcx),%rdi,%rbp
 	movq	24(%rbx),%rdx
 	adcxq	%rdi,%r14
-	adoxq	%rbp,%r15
-	adcxq	%r9,%r15
-	adoxq	%r9,%rax
+	adoxq	%r9,%rbp
+	adcxq	%rbp,%r15
 	adcxq	%r9,%rax
-	adoxq	%r9,%r8
 	adcxq	%r9,%r8
 	movq	%r10,16(%rsp)
 	imulq	8(%rsp),%r10
@@ -1978,8 +2186,8 @@ __mulx_mont_384:
 	mulxq	40+128(%rsi),%rdi,%rbp
 	movq	%r10,%rdx
 	adoxq	%rdi,%rax
-	adcxq	%rbp,%r8
-	adoxq	%r9,%r8
+	adcxq	%r9,%rbp
+	adoxq	%rbp,%r8
 	adoxq	%r9,%r9
 
 
@@ -2007,11 +2215,9 @@ __mulx_mont_384:
 	mulxq	40+128(%rcx),%rdi,%rbp
 	movq	32(%rbx),%rdx
 	adcxq	%rdi,%r15
-	adoxq	%rbp,%rax
-	adcxq	%r10,%rax
-	adoxq	%r10,%r8
+	adoxq	%r10,%rbp
+	adcxq	%rbp,%rax
 	adcxq	%r10,%r8
-	adoxq	%r10,%r9
 	adcxq	%r10,%r9
 	movq	%r11,16(%rsp)
 	imulq	8(%rsp),%r11
@@ -2041,8 +2247,8 @@ __mulx_mont_384:
 	mulxq	40+128(%rsi),%rdi,%rbp
 	movq	%r11,%rdx
 	adoxq	%rdi,%r8
-	adcxq	%rbp,%r9
-	adoxq	%r10,%r9
+	adcxq	%r10,%rbp
+	adoxq	%rbp,%r9
 	adoxq	%r10,%r10
 
 
@@ -2070,11 +2276,9 @@ __mulx_mont_384:
 	mulxq	40+128(%rcx),%rdi,%rbp
 	movq	40(%rbx),%rdx
 	adcxq	%rdi,%rax
-	adoxq	%rbp,%r8
-	adcxq	%r11,%r8
-	adoxq	%r11,%r9
+	adoxq	%r11,%rbp
+	adcxq	%rbp,%r8
 	adcxq	%r11,%r9
-	adoxq	%r11,%r10
 	adcxq	%r11,%r10
 	movq	%r12,16(%rsp)
 	imulq	8(%rsp),%r12
@@ -2104,8 +2308,8 @@ __mulx_mont_384:
 	mulxq	40+128(%rsi),%rdi,%rbp
 	movq	%r12,%rdx
 	adoxq	%rdi,%r9
-	adcxq	%rbp,%r10
-	adoxq	%r11,%r10
+	adcxq	%r11,%rbp
+	adoxq	%rbp,%r10
 	adoxq	%r11,%r11
 
 
@@ -2133,11 +2337,9 @@ __mulx_mont_384:
 	mulxq	40+128(%rcx),%rdi,%rbp
 	movq	%r13,%rdx
 	adcxq	%rdi,%r8
-	adoxq	%rbp,%r9
-	adcxq	%r12,%r9
-	adoxq	%r12,%r10
+	adoxq	%r12,%rbp
+	adcxq	%rbp,%r9
 	adcxq	%r12,%r10
-	adoxq	%r12,%r11
 	adcxq	%r12,%r11
 	imulq	8(%rsp),%rdx
 	movq	24(%rsp),%rbx
@@ -2168,10 +2370,9 @@ __mulx_mont_384:
 
 	mulxq	40+128(%rcx),%rdi,%rbp
 	adcxq	%rdi,%r9
-	adoxq	%rbp,%r10
+	adoxq	%r12,%rbp
 	movq	%r14,%rdx
-	adcxq	%r12,%r10
-	adoxq	%r12,%r11
+	adcxq	%rbp,%r10
 	leaq	128(%rcx),%rcx
 	movq	%r8,%r12
 	adcq	$0,%r11
@@ -2202,7 +2403,15 @@ __mulx_mont_384:
 	movq	%rdi,32(%rbx)
 	movq	%rbp,40(%rbx)
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rsi
+	lfence
+	jmpq	*%rsi
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 
 .globl	sqrx_mont_384
@@ -2215,12 +2424,13 @@ sqrx_mont_384:
 	movq	%rsi,16(%rsp)
 	movq	%rsp,%r11
 .LSEH_begin_sqrx_mont_384:
+
+
 	movq	%rcx,%rdi
 	movq	%rdx,%rsi
 	movq	%r8,%rdx
 	movq	%r9,%rcx
-
-
+sqr_mont_384$1:
 	pushq	%rbp
 
 	pushq	%rbx
@@ -2240,6 +2450,9 @@ sqrx_mont_384:
 
 	movq	%rcx,%r8
 	leaq	-128(%rdx),%rcx
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	movq	0(%rsi),%rdx
 	movq	8(%rsi),%r15
 	movq	16(%rsi),%rax
@@ -2273,7 +2486,15 @@ sqrx_mont_384:
 	mov	8(%rsp),%rdi
 	mov	16(%rsp),%rsi
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 .LSEH_end_sqrx_mont_384:
 
@@ -2287,14 +2508,15 @@ sqrx_n_mul_mont_384:
 	movq	%rsi,16(%rsp)
 	movq	%rsp,%r11
 .LSEH_begin_sqrx_n_mul_mont_384:
+
+
 	movq	%rcx,%rdi
 	movq	%rdx,%rsi
 	movq	%r8,%rdx
 	movq	%r9,%rcx
 	movq	40(%rsp),%r8
 	movq	48(%rsp),%r9
-
-
+sqr_n_mul_mont_384$1:
 	pushq	%rbp
 
 	pushq	%rbx
@@ -2313,6 +2535,9 @@ sqrx_n_mul_mont_384:
 
 
 	movq	%rdx,%r10
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	movq	0(%rsi),%rdx
 	movq	8(%rsi),%r15
 	movq	16(%rsi),%rax
@@ -2365,7 +2590,15 @@ sqrx_n_mul_mont_384:
 	mov	8(%rsp),%rdi
 	mov	16(%rsp),%rsi
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 .LSEH_end_sqrx_n_mul_mont_384:
 
@@ -2379,14 +2612,15 @@ sqrx_n_mul_mont_383:
 	movq	%rsi,16(%rsp)
 	movq	%rsp,%r11
 .LSEH_begin_sqrx_n_mul_mont_383:
+
+
 	movq	%rcx,%rdi
 	movq	%rdx,%rsi
 	movq	%r8,%rdx
 	movq	%r9,%rcx
 	movq	40(%rsp),%r8
 	movq	48(%rsp),%r9
-
-
+sqr_n_mul_mont_383$1:
 	pushq	%rbp
 
 	pushq	%rbx
@@ -2405,6 +2639,9 @@ sqrx_n_mul_mont_383:
 
 
 	movq	%rdx,%r10
+#ifdef	__SGX_LVI_HARDENING__
+	lfence
+#endif
 	movq	0(%rsi),%rdx
 	movq	8(%rsi),%r15
 	movq	16(%rsi),%rax
@@ -2456,7 +2693,15 @@ sqrx_n_mul_mont_383:
 	mov	8(%rsp),%rdi
 	mov	16(%rsp),%rsi
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rdx
+	lfence
+	jmpq	*%rdx
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 .LSEH_end_sqrx_n_mul_mont_383:
 .def	__mulx_mont_383_nonred;	.scl 3;	.type 32;	.endef
@@ -2533,9 +2778,8 @@ __mulx_mont_383_nonred:
 	mulxq	40+128(%rcx),%rdi,%rbp
 	movq	16(%rbx),%rdx
 	adcxq	%rdi,%r13
-	adoxq	%rbp,%r14
-	adcxq	%rax,%r14
-	adoxq	%rax,%r15
+	adoxq	%rax,%rbp
+	adcxq	%rbp,%r14
 	adcxq	%rax,%r15
 	movq	%r9,%r8
 	imulq	8(%rsp),%r9
@@ -2593,9 +2837,8 @@ __mulx_mont_383_nonred:
 	mulxq	40+128(%rcx),%rdi,%rbp
 	movq	24(%rbx),%rdx
 	adcxq	%rdi,%r14
-	adoxq	%rbp,%r15
-	adcxq	%r8,%r15
-	adoxq	%r8,%rax
+	adoxq	%r8,%rbp
+	adcxq	%rbp,%r15
 	adcxq	%r8,%rax
 	movq	%r10,%r9
 	imulq	8(%rsp),%r10
@@ -2653,9 +2896,8 @@ __mulx_mont_383_nonred:
 	mulxq	40+128(%rcx),%rdi,%rbp
 	movq	32(%rbx),%rdx
 	adcxq	%rdi,%r15
-	adoxq	%rbp,%rax
-	adcxq	%r9,%rax
-	adoxq	%r9,%r8
+	adoxq	%r9,%rbp
+	adcxq	%rbp,%rax
 	adcxq	%r9,%r8
 	movq	%r11,%r10
 	imulq	8(%rsp),%r11
@@ -2713,9 +2955,8 @@ __mulx_mont_383_nonred:
 	mulxq	40+128(%rcx),%rdi,%rbp
 	movq	40(%rbx),%rdx
 	adcxq	%rdi,%rax
-	adoxq	%rbp,%r8
-	adcxq	%r10,%r8
-	adoxq	%r10,%r9
+	adoxq	%r10,%rbp
+	adcxq	%rbp,%r8
 	adcxq	%r10,%r9
 	movq	%r12,%r11
 	imulq	8(%rsp),%r12
@@ -2773,9 +3014,8 @@ __mulx_mont_383_nonred:
 	mulxq	40+128(%rcx),%rdi,%rbp
 	movq	%r13,%rdx
 	adcxq	%rdi,%r8
-	adoxq	%rbp,%r9
-	adcxq	%r11,%r9
-	adoxq	%r11,%r10
+	adoxq	%r11,%rbp
+	adcxq	%rbp,%r9
 	adcxq	%r11,%r10
 	imulq	8(%rsp),%rdx
 	movq	24(%rsp),%rbx
@@ -2818,205 +3058,17 @@ __mulx_mont_383_nonred:
 	movq	%r10,40(%rbx)
 	movq	%r10,%rbp
 
+	
+#ifdef	__SGX_LVI_HARDENING__
+	popq	%rsi
+	lfence
+	jmpq	*%rsi
+	ud2
+#else
 	.byte	0xf3,0xc3
+#endif
 
 
-.globl	sqrx_mont_382x
-
-.def	sqrx_mont_382x;	.scl 2;	.type 32;	.endef
-.p2align	5
-sqrx_mont_382x:
-	.byte	0xf3,0x0f,0x1e,0xfa
-	movq	%rdi,8(%rsp)
-	movq	%rsi,16(%rsp)
-	movq	%rsp,%r11
-.LSEH_begin_sqrx_mont_382x:
-	movq	%rcx,%rdi
-	movq	%rdx,%rsi
-	movq	%r8,%rdx
-	movq	%r9,%rcx
-
-
-	pushq	%rbp
-
-	pushq	%rbx
-
-	pushq	%r12
-
-	pushq	%r13
-
-	pushq	%r14
-
-	pushq	%r15
-
-	subq	$136,%rsp
-
-.LSEH_body_sqrx_mont_382x:
-
-
-	movq	%rcx,0(%rsp)
-	movq	%rdx,%rcx
-	movq	%rdi,16(%rsp)
-	movq	%rsi,24(%rsp)
-
-
-	movq	0(%rsi),%r8
-	movq	8(%rsi),%r9
-	movq	16(%rsi),%r10
-	movq	24(%rsi),%r11
-	movq	32(%rsi),%r12
-	movq	40(%rsi),%r13
-
-	movq	%r8,%r14
-	addq	48(%rsi),%r8
-	movq	%r9,%r15
-	adcq	56(%rsi),%r9
-	movq	%r10,%rax
-	adcq	64(%rsi),%r10
-	movq	%r11,%rdx
-	adcq	72(%rsi),%r11
-	movq	%r12,%rbx
-	adcq	80(%rsi),%r12
-	movq	%r13,%rbp
-	adcq	88(%rsi),%r13
-
-	subq	48(%rsi),%r14
-	sbbq	56(%rsi),%r15
-	sbbq	64(%rsi),%rax
-	sbbq	72(%rsi),%rdx
-	sbbq	80(%rsi),%rbx
-	sbbq	88(%rsi),%rbp
-	sbbq	%rdi,%rdi
-
-	movq	%r8,32+0(%rsp)
-	movq	%r9,32+8(%rsp)
-	movq	%r10,32+16(%rsp)
-	movq	%r11,32+24(%rsp)
-	movq	%r12,32+32(%rsp)
-	movq	%r13,32+40(%rsp)
-
-	movq	%r14,32+48(%rsp)
-	movq	%r15,32+56(%rsp)
-	movq	%rax,32+64(%rsp)
-	movq	%rdx,32+72(%rsp)
-	movq	%rbx,32+80(%rsp)
-	movq	%rbp,32+88(%rsp)
-	movq	%rdi,32+96(%rsp)
-
-
-
-	leaq	48(%rsi),%rbx
-
-	movq	48(%rsi),%rdx
-	movq	0(%rsi),%r14
-	movq	8(%rsi),%r15
-	movq	16(%rsi),%rax
-	movq	24(%rsi),%r12
-	movq	32(%rsi),%rdi
-	movq	40(%rsi),%rbp
-	leaq	-128(%rsi),%rsi
-	leaq	-128(%rcx),%rcx
-
-	mulxq	%r14,%r8,%r9
-	call	__mulx_mont_383_nonred
-	addq	%rdx,%rdx
-	adcq	%r15,%r15
-	adcq	%rax,%rax
-	adcq	%r12,%r12
-	adcq	%rdi,%rdi
-	adcq	%rbp,%rbp
-
-	movq	%rdx,48(%rbx)
-	movq	%r15,56(%rbx)
-	movq	%rax,64(%rbx)
-	movq	%r12,72(%rbx)
-	movq	%rdi,80(%rbx)
-	movq	%rbp,88(%rbx)
-
-	leaq	32-128(%rsp),%rsi
-	leaq	32+48(%rsp),%rbx
-
-	movq	32+48(%rsp),%rdx
-	movq	32+0(%rsp),%r14
-	movq	32+8(%rsp),%r15
-	movq	32+16(%rsp),%rax
-	movq	32+24(%rsp),%r12
-	movq	32+32(%rsp),%rdi
-	movq	32+40(%rsp),%rbp
-
-
-
-	mulxq	%r14,%r8,%r9
-	call	__mulx_mont_383_nonred
-	movq	32+96(%rsp),%r14
-	leaq	128(%rcx),%rcx
-	movq	32+0(%rsp),%r8
-	andq	%r14,%r8
-	movq	32+8(%rsp),%r9
-	andq	%r14,%r9
-	movq	32+16(%rsp),%r10
-	andq	%r14,%r10
-	movq	32+24(%rsp),%r11
-	andq	%r14,%r11
-	movq	32+32(%rsp),%r13
-	andq	%r14,%r13
-	andq	32+40(%rsp),%r14
-
-	subq	%r8,%rdx
-	movq	0(%rcx),%r8
-	sbbq	%r9,%r15
-	movq	8(%rcx),%r9
-	sbbq	%r10,%rax
-	movq	16(%rcx),%r10
-	sbbq	%r11,%r12
-	movq	24(%rcx),%r11
-	sbbq	%r13,%rdi
-	movq	32(%rcx),%r13
-	sbbq	%r14,%rbp
-	sbbq	%r14,%r14
-
-	andq	%r14,%r8
-	andq	%r14,%r9
-	andq	%r14,%r10
-	andq	%r14,%r11
-	andq	%r14,%r13
-	andq	40(%rcx),%r14
-
-	addq	%r8,%rdx
-	adcq	%r9,%r15
-	adcq	%r10,%rax
-	adcq	%r11,%r12
-	adcq	%r13,%rdi
-	adcq	%r14,%rbp
-
-	movq	%rdx,0(%rbx)
-	movq	%r15,8(%rbx)
-	movq	%rax,16(%rbx)
-	movq	%r12,24(%rbx)
-	movq	%rdi,32(%rbx)
-	movq	%rbp,40(%rbx)
-	leaq	136(%rsp),%r8
-	movq	0(%r8),%r15
-
-	movq	8(%r8),%r14
-
-	movq	16(%r8),%r13
-
-	movq	24(%r8),%r12
-
-	movq	32(%r8),%rbx
-
-	movq	40(%r8),%rbp
-
-	leaq	48(%r8),%rsp
-
-.LSEH_epilogue_sqrx_mont_382x:
-	mov	8(%rsp),%rdi
-	mov	16(%rsp),%rsi
-
-	.byte	0xf3,0xc3
-
-.LSEH_end_sqrx_mont_382x:
 .section	.pdata
 .p2align	2
 .rva	.LSEH_begin_mulx_mont_384x
@@ -3187,26 +3239,15 @@ sqrx_mont_382x:
 .rva	.LSEH_end_sqrx_n_mul_mont_383
 .rva	.LSEH_info_sqrx_n_mul_mont_383_epilogue
 
-.rva	.LSEH_begin_sqrx_mont_382x
-.rva	.LSEH_body_sqrx_mont_382x
-.rva	.LSEH_info_sqrx_mont_382x_prologue
-
-.rva	.LSEH_body_sqrx_mont_382x
-.rva	.LSEH_epilogue_sqrx_mont_382x
-.rva	.LSEH_info_sqrx_mont_382x_body
-
-.rva	.LSEH_epilogue_sqrx_mont_382x
-.rva	.LSEH_end_sqrx_mont_382x
-.rva	.LSEH_info_sqrx_mont_382x_epilogue
-
 .section	.xdata
 .p2align	3
 .LSEH_info_mulx_mont_384x_prologue:
 .byte	1,0,5,0x0b
 .byte	0,0x74,1,0
 .byte	0,0x64,2,0
-.byte	0,0x03
+.byte	0,0xb3
 .byte	0,0
+.long	0,0
 .LSEH_info_mulx_mont_384x_body:
 .byte	1,0,18,0
 .byte	0x00,0xf4,0x29,0x00
@@ -3218,6 +3259,8 @@ sqrx_mont_382x:
 .byte	0x00,0x74,0x30,0x00
 .byte	0x00,0x64,0x31,0x00
 .byte	0x00,0x01,0x2f,0x00
+.byte	0x00,0x00,0x00,0x00
+.byte	0x00,0x00,0x00,0x00
 .LSEH_info_mulx_mont_384x_epilogue:
 .byte	1,0,4,0
 .byte	0x00,0x74,0x01,0x00
@@ -3228,8 +3271,9 @@ sqrx_mont_382x:
 .byte	1,0,5,0x0b
 .byte	0,0x74,1,0
 .byte	0,0x64,2,0
-.byte	0,0x03
+.byte	0,0xb3
 .byte	0,0
+.long	0,0
 .LSEH_info_sqrx_mont_384x_body:
 .byte	1,0,18,0
 .byte	0x00,0xf4,0x11,0x00
@@ -3241,6 +3285,8 @@ sqrx_mont_382x:
 .byte	0x00,0x74,0x18,0x00
 .byte	0x00,0x64,0x19,0x00
 .byte	0x00,0x01,0x17,0x00
+.byte	0x00,0x00,0x00,0x00
+.byte	0x00,0x00,0x00,0x00
 .LSEH_info_sqrx_mont_384x_epilogue:
 .byte	1,0,4,0
 .byte	0x00,0x74,0x01,0x00
@@ -3251,8 +3297,9 @@ sqrx_mont_382x:
 .byte	1,0,5,0x0b
 .byte	0,0x74,1,0
 .byte	0,0x64,2,0
-.byte	0,0x03
+.byte	0,0xb3
 .byte	0,0
+.long	0,0
 .LSEH_info_mulx_382x_body:
 .byte	1,0,18,0
 .byte	0x00,0xf4,0x11,0x00
@@ -3264,6 +3311,8 @@ sqrx_mont_382x:
 .byte	0x00,0x74,0x18,0x00
 .byte	0x00,0x64,0x19,0x00
 .byte	0x00,0x01,0x17,0x00
+.byte	0x00,0x00,0x00,0x00
+.byte	0x00,0x00,0x00,0x00
 .LSEH_info_mulx_382x_epilogue:
 .byte	1,0,4,0
 .byte	0x00,0x74,0x01,0x00
@@ -3274,8 +3323,9 @@ sqrx_mont_382x:
 .byte	1,0,5,0x0b
 .byte	0,0x74,1,0
 .byte	0,0x64,2,0
-.byte	0,0x03
+.byte	0,0xb3
 .byte	0,0
+.long	0,0
 .LSEH_info_sqrx_382x_body:
 .byte	1,0,17,0
 .byte	0x00,0xf4,0x01,0x00
@@ -3287,7 +3337,8 @@ sqrx_mont_382x:
 .byte	0x00,0x74,0x08,0x00
 .byte	0x00,0x64,0x09,0x00
 .byte	0x00,0x62
-.byte	0x00,0x00
+.byte	0x00,0x00,0x00,0x00,0x00,0x00
+.byte	0x00,0x00,0x00,0x00
 .LSEH_info_sqrx_382x_epilogue:
 .byte	1,0,4,0
 .byte	0x00,0x74,0x01,0x00
@@ -3298,8 +3349,9 @@ sqrx_mont_382x:
 .byte	1,0,5,0x0b
 .byte	0,0x74,1,0
 .byte	0,0x64,2,0
-.byte	0,0x03
+.byte	0,0xb3
 .byte	0,0
+.long	0,0
 .LSEH_info_mulx_384_body:
 .byte	1,0,17,0
 .byte	0x00,0xf4,0x00,0x00
@@ -3311,7 +3363,8 @@ sqrx_mont_382x:
 .byte	0x00,0x74,0x07,0x00
 .byte	0x00,0x64,0x08,0x00
 .byte	0x00,0x52
-.byte	0x00,0x00
+.byte	0x00,0x00,0x00,0x00,0x00,0x00
+.byte	0x00,0x00,0x00,0x00
 .LSEH_info_mulx_384_epilogue:
 .byte	1,0,4,0
 .byte	0x00,0x74,0x01,0x00
@@ -3322,8 +3375,9 @@ sqrx_mont_382x:
 .byte	1,0,5,0x0b
 .byte	0,0x74,1,0
 .byte	0,0x64,2,0
-.byte	0,0x03
+.byte	0,0xb3
 .byte	0,0
+.long	0,0
 .LSEH_info_sqrx_384_body:
 .byte	1,0,17,0
 .byte	0x00,0xf4,0x01,0x00
@@ -3335,7 +3389,8 @@ sqrx_mont_382x:
 .byte	0x00,0x74,0x08,0x00
 .byte	0x00,0x64,0x09,0x00
 .byte	0x00,0x62
-.byte	0x00,0x00
+.byte	0x00,0x00,0x00,0x00,0x00,0x00
+.byte	0x00,0x00,0x00,0x00
 .LSEH_info_sqrx_384_epilogue:
 .byte	1,0,4,0
 .byte	0x00,0x74,0x01,0x00
@@ -3346,8 +3401,9 @@ sqrx_mont_382x:
 .byte	1,0,5,0x0b
 .byte	0,0x74,1,0
 .byte	0,0x64,2,0
-.byte	0,0x03
+.byte	0,0xb3
 .byte	0,0
+.long	0,0
 .LSEH_info_redcx_mont_384_body:
 .byte	1,0,17,0
 .byte	0x00,0xf4,0x01,0x00
@@ -3359,7 +3415,8 @@ sqrx_mont_382x:
 .byte	0x00,0x74,0x08,0x00
 .byte	0x00,0x64,0x09,0x00
 .byte	0x00,0x62
-.byte	0x00,0x00
+.byte	0x00,0x00,0x00,0x00,0x00,0x00
+.byte	0x00,0x00,0x00,0x00
 .LSEH_info_redcx_mont_384_epilogue:
 .byte	1,0,4,0
 .byte	0x00,0x74,0x01,0x00
@@ -3370,8 +3427,9 @@ sqrx_mont_382x:
 .byte	1,0,5,0x0b
 .byte	0,0x74,1,0
 .byte	0,0x64,2,0
-.byte	0,0x03
+.byte	0,0xb3
 .byte	0,0
+.long	0,0
 .LSEH_info_fromx_mont_384_body:
 .byte	1,0,17,0
 .byte	0x00,0xf4,0x01,0x00
@@ -3383,7 +3441,8 @@ sqrx_mont_382x:
 .byte	0x00,0x74,0x08,0x00
 .byte	0x00,0x64,0x09,0x00
 .byte	0x00,0x62
-.byte	0x00,0x00
+.byte	0x00,0x00,0x00,0x00,0x00,0x00
+.byte	0x00,0x00,0x00,0x00
 .LSEH_info_fromx_mont_384_epilogue:
 .byte	1,0,4,0
 .byte	0x00,0x74,0x01,0x00
@@ -3394,8 +3453,9 @@ sqrx_mont_382x:
 .byte	1,0,5,0x0b
 .byte	0,0x74,1,0
 .byte	0,0x64,2,0
-.byte	0,0x03
+.byte	0,0xb3
 .byte	0,0
+.long	0,0
 .LSEH_info_sgn0x_pty_mont_384_body:
 .byte	1,0,17,0
 .byte	0x00,0xf4,0x01,0x00
@@ -3407,7 +3467,8 @@ sqrx_mont_382x:
 .byte	0x00,0x74,0x08,0x00
 .byte	0x00,0x64,0x09,0x00
 .byte	0x00,0x62
-.byte	0x00,0x00
+.byte	0x00,0x00,0x00,0x00,0x00,0x00
+.byte	0x00,0x00,0x00,0x00
 .LSEH_info_sgn0x_pty_mont_384_epilogue:
 .byte	1,0,4,0
 .byte	0x00,0x74,0x01,0x00
@@ -3418,8 +3479,9 @@ sqrx_mont_382x:
 .byte	1,0,5,0x0b
 .byte	0,0x74,1,0
 .byte	0,0x64,2,0
-.byte	0,0x03
+.byte	0,0xb3
 .byte	0,0
+.long	0,0
 .LSEH_info_sgn0x_pty_mont_384x_body:
 .byte	1,0,17,0
 .byte	0x00,0xf4,0x01,0x00
@@ -3431,7 +3493,8 @@ sqrx_mont_382x:
 .byte	0x00,0x74,0x08,0x00
 .byte	0x00,0x64,0x09,0x00
 .byte	0x00,0x62
-.byte	0x00,0x00
+.byte	0x00,0x00,0x00,0x00,0x00,0x00
+.byte	0x00,0x00,0x00,0x00
 .LSEH_info_sgn0x_pty_mont_384x_epilogue:
 .byte	1,0,4,0
 .byte	0x00,0x74,0x01,0x00
@@ -3442,8 +3505,9 @@ sqrx_mont_382x:
 .byte	1,0,5,0x0b
 .byte	0,0x74,1,0
 .byte	0,0x64,2,0
-.byte	0,0x03
+.byte	0,0xb3
 .byte	0,0
+.long	0,0
 .LSEH_info_mulx_mont_384_body:
 .byte	1,0,17,0
 .byte	0x00,0xf4,0x03,0x00
@@ -3455,7 +3519,8 @@ sqrx_mont_382x:
 .byte	0x00,0x74,0x0a,0x00
 .byte	0x00,0x64,0x0b,0x00
 .byte	0x00,0x82
-.byte	0x00,0x00
+.byte	0x00,0x00,0x00,0x00,0x00,0x00
+.byte	0x00,0x00,0x00,0x00
 .LSEH_info_mulx_mont_384_epilogue:
 .byte	1,0,4,0
 .byte	0x00,0x74,0x01,0x00
@@ -3466,8 +3531,9 @@ sqrx_mont_382x:
 .byte	1,0,5,0x0b
 .byte	0,0x74,1,0
 .byte	0,0x64,2,0
-.byte	0,0x03
+.byte	0,0xb3
 .byte	0,0
+.long	0,0
 .LSEH_info_sqrx_mont_384_body:
 .byte	1,0,17,0
 .byte	0x00,0xf4,0x03,0x00
@@ -3479,7 +3545,8 @@ sqrx_mont_382x:
 .byte	0x00,0x74,0x0a,0x00
 .byte	0x00,0x64,0x0b,0x00
 .byte	0x00,0x82
-.byte	0x00,0x00
+.byte	0x00,0x00,0x00,0x00,0x00,0x00
+.byte	0x00,0x00,0x00,0x00
 .LSEH_info_sqrx_mont_384_epilogue:
 .byte	1,0,4,0
 .byte	0x00,0x74,0x01,0x00
@@ -3490,8 +3557,9 @@ sqrx_mont_382x:
 .byte	1,0,5,0x0b
 .byte	0,0x74,1,0
 .byte	0,0x64,2,0
-.byte	0,0x03
+.byte	0,0xb3
 .byte	0,0
+.long	0,0
 .LSEH_info_sqrx_n_mul_mont_384_body:
 .byte	1,0,17,0
 .byte	0x00,0xf4,0x05,0x00
@@ -3503,7 +3571,8 @@ sqrx_mont_382x:
 .byte	0x00,0x74,0x0c,0x00
 .byte	0x00,0x64,0x0d,0x00
 .byte	0x00,0xa2
-.byte	0x00,0x00
+.byte	0x00,0x00,0x00,0x00,0x00,0x00
+.byte	0x00,0x00,0x00,0x00
 .LSEH_info_sqrx_n_mul_mont_384_epilogue:
 .byte	1,0,4,0
 .byte	0x00,0x74,0x01,0x00
@@ -3514,8 +3583,9 @@ sqrx_mont_382x:
 .byte	1,0,5,0x0b
 .byte	0,0x74,1,0
 .byte	0,0x64,2,0
-.byte	0,0x03
+.byte	0,0xb3
 .byte	0,0
+.long	0,0
 .LSEH_info_sqrx_n_mul_mont_383_body:
 .byte	1,0,17,0
 .byte	0x00,0xf4,0x05,0x00
@@ -3527,31 +3597,9 @@ sqrx_mont_382x:
 .byte	0x00,0x74,0x0c,0x00
 .byte	0x00,0x64,0x0d,0x00
 .byte	0x00,0xa2
-.byte	0x00,0x00
-.LSEH_info_sqrx_n_mul_mont_383_epilogue:
-.byte	1,0,4,0
-.byte	0x00,0x74,0x01,0x00
-.byte	0x00,0x64,0x02,0x00
+.byte	0x00,0x00,0x00,0x00,0x00,0x00
 .byte	0x00,0x00,0x00,0x00
-
-.LSEH_info_sqrx_mont_382x_prologue:
-.byte	1,0,5,0x0b
-.byte	0,0x74,1,0
-.byte	0,0x64,2,0
-.byte	0,0x03
-.byte	0,0
-.LSEH_info_sqrx_mont_382x_body:
-.byte	1,0,18,0
-.byte	0x00,0xf4,0x11,0x00
-.byte	0x00,0xe4,0x12,0x00
-.byte	0x00,0xd4,0x13,0x00
-.byte	0x00,0xc4,0x14,0x00
-.byte	0x00,0x34,0x15,0x00
-.byte	0x00,0x54,0x16,0x00
-.byte	0x00,0x74,0x18,0x00
-.byte	0x00,0x64,0x19,0x00
-.byte	0x00,0x01,0x17,0x00
-.LSEH_info_sqrx_mont_382x_epilogue:
+.LSEH_info_sqrx_n_mul_mont_383_epilogue:
 .byte	1,0,4,0
 .byte	0x00,0x74,0x01,0x00
 .byte	0x00,0x64,0x02,0x00

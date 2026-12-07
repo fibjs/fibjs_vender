@@ -1,9 +1,11 @@
 .text
 
 .globl	_div_3_limbs
+.private_extern	_div_3_limbs
 
 .align	5
 _div_3_limbs:
+	hint	#34
 	ldp	x4,x5,[x0]	// load R
 	eor	x0,x0,x0	// Q = 0
 	mov	x3,#64		// loop counter
@@ -25,7 +27,7 @@ Loop:
 	asr	x3,x0,#63	// top bit -> mask
 	add	x0,x0,x0	// Q <<= 1
 	subs	x6,x4,x1	// R - D
-	add	x0,x0,#1	// Q + specilative bit
+	add	x0,x0,#1	// Q + speculative bit
 	sbcs	x7,x5,x2
 	sbc	x0,x0,xzr	// subtract speculative bit
 
@@ -34,9 +36,11 @@ Loop:
 	ret
 
 .globl	_quot_rem_128
+.private_extern	_quot_rem_128
 
 .align	5
 _quot_rem_128:
+	hint	#34
 	ldp	x3,x4,[x1]
 
 	mul	x5,x3,x2	// divisor[0:1} * quotient
@@ -70,9 +74,11 @@ _quot_rem_128:
 
 
 .globl	_quot_rem_64
+.private_extern	_quot_rem_64
 
 .align	5
 _quot_rem_64:
+	hint	#34
 	ldr	x3,[x1]
 	ldr	x8,[x0]	// load 1 limb of the dividend
 
