@@ -84,6 +84,10 @@ extern char **environ;
 #define UV_USE_SIGCHLD
 #endif
 
+/* bionic only declares the posix_spawn family for API >= 28. fibjs builds
+ * Android at API 25 and deliberately keeps posix_spawn disabled at runtime on
+ * Android, so exclude the implementation and use the fork/exec path. */
+#if !defined(__ANDROID__)
 static uv_once_t posix_spawn_init_once = UV_ONCE_INIT;
 static int posix_spawn_can_use_setsid;
 static volatile int posix_spawn_works;
@@ -93,6 +97,7 @@ static struct uv__posix_spawn_fncs_s {
     int (*addchdir)(posix_spawn_file_actions_t *, const char *);
   } file_actions;
 } posix_spawn_fncs;
+#endif
 
 #ifdef UV_USE_SIGCHLD
 static void uv__chld(uv_signal_t* handle, int signum) {
@@ -484,6 +489,7 @@ static void uv__spawn_init_can_use_setsid(void) {
 #endif
 
 
+#if !defined(__ANDROID__)
 static void uv__spawn_init_posix_spawn(void) {
 #if defined(__OpenBSD__)
   /* Always use fork(). Its posix_spawn() works different from other
@@ -897,6 +903,7 @@ error:
    * already destroyed, only the happy path requires cleanup */
   return UV__ERR(err);
 }
+#endif /* !__ANDROID__ */
 
 
 static int uv__spawn_and_init_child_fork(const uv_process_options_t* options,
@@ -952,6 +959,7 @@ static int uv__spawn_and_init_child(
   int exec_errorno;
   ssize_t r;
 
+#if !defined(__ANDROID__)
   uv_once(&posix_spawn_init_once, uv__spawn_init_posix_spawn);
 
   /* Calling posix_spawn is considerably faster, if it supports the given
@@ -966,6 +974,7 @@ static int uv__spawn_and_init_child(
                                              pid);
   if (err != UV_ENOSYS)
     return err;
+#endif
 
   /* This pipe is used by the parent to wait until
    * the child has called `execve()`. We need this

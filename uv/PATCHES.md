@@ -45,7 +45,26 @@ extra syscalls per accepted connection.
 
 History: commit `490a366b0` ("disable using accept4").
 
-## 3. Build definitions and source lists
+## 3. Keep the fork/exec path on Android
+
+File: `src/unix/process.c`
+
+libuv 1.53 added a `posix_spawn()` fast path. bionic only declares the
+`posix_spawn` / `posix_spawnattr_*` / `posix_spawn_file_actions_*` functions
+for API level 28 and later, while fibjs builds Android at API 25. The runtime
+probe already leaves `posix_spawn_works` at zero on Android, so the fast path
+was never used there; only the declarations were missing.
+
+The local patch guards the complete posix_spawn implementation, its state, and
+the call site with `#if !defined(__ANDROID__)`, so Android compiles and uses
+the existing fork/exec path. This is a compile-time guard, not a runtime
+fallback: do not remove it by defining `__ANDROID_API__=28` unless the minimum
+supported Android API is raised and the runtime probe is updated as well.
+
+History: added during the 2026-12 libuv 1.53 upgrade after the Android arm CI
+build failed with implicit declarations of the posix_spawn family.
+
+## 4. Build definitions and source lists
 
 File: `CMakeLists.txt`
 
@@ -74,11 +93,13 @@ Keep these when refreshing:
 ## Refresh checklist
 
 1. Replace `include/`, `src/`, and `LICENSE` with the new release.
-2. Re-apply patch 1 (`UV_EXTERN`) and patch 2 (`accept4` aliases).
+2. Re-apply patch 1 (`UV_EXTERN`), patch 2 (`accept4` aliases), and patch 3
+   (Android posix_spawn guard).
 3. Update `CMakeLists.txt` source lists against upstream. Keep C11, hidden
    visibility, `__QEMU__`, and the platform groups.
 4. Verify:
    - `grep -n "define uv__accept4" src/unix/core.c` prints only commented lines.
    - `grep -n 'visibility("default")' include/uv.h`
-   - Build release and debug; run `fibjs test/net`, `fibjs test/fs`, and
-     `fibjs test/process`.
+   - `grep -n "!defined(__ANDROID__)" src/unix/process.c` finds the guard.
+   - Build release and debug; build Android at API 25 and run
+     `fibjs test/net`, `fibjs test/fs`, and `fibjs test/process`.
