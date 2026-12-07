@@ -10,6 +10,7 @@
 
 #include <stdint.h>
 #include "osconfig.h"
+#include "ex_assert.h"
 #include <atomic>
 #include <thread>
 
@@ -183,36 +184,97 @@ private:
     std::atomic<T*> m_v;
 };
 
+// The optimistic lock the scheduler and every fiber synchronization primitive
+// are built on.  Every use in the tree protects a handful of memory
+// reads/writes and is never held across a suspension, so spinning is cheaper
+// than a kernel assisted mutex.
+//
+// The loop is test-and-test-and-set: an uncontended acquisition is a single
+// exchange, and a contended waiter polls the flag with a relaxed load and only
+// retries the read-modify-write after the lock was seen free.  A plain
+// test_and_set loop makes every waiter bounce the cache line, which delays the
+// release it is waiting for.  After kSpinLimit pause hints the waiter yields,
+// so a holder that was descheduled still makes progress.
+//
+// lock() must not allocate or take a hidden lock: it is used by the hand-off
+// protocol in Locker/Event/Semaphore, where the waiter can only be resumed if
+// the service thread is not blocked anywhere else.  std::atomic<bool> keeps the
+// fast path to a single instruction sequence; the static_assert documents the
+// lock-free requirement instead of relying on the platform.
 class spinlock {
+    static_assert(ATOMIC_BOOL_LOCK_FREE == 2,
+        "exlib::spinlock requires a lock-free std::atomic<bool>");
+
 public:
-    void lock()
+    spinlock() = default;
+
+    spinlock(const spinlock&) = delete;
+    spinlock& operator=(const spinlock&) = delete;
+
+    void lock() noexcept
     {
-        // A holder keeps the flag for a few instructions only, so pausing for
-        // a short while almost always wins.  sched_yield() is the fallback for
-        // a real contention window, not the first reaction: it is a syscall and
-        // it gives up the whole time slice.
         int32_t spins = 0;
 
-        while (locked.test_and_set(std::memory_order_acquire)) {
-            if (spins < kSpinLimit) {
-                spins++;
-                cpu_pause();
-            } else {
-                std::this_thread::yield();
-                spins = 0;
+        for (;;) {
+            if (!locked.exchange(true, std::memory_order_acquire)) {
+#if EXLIB_DEBUG
+                m_debug_locked.store(true, std::memory_order_relaxed);
+#endif
+                return;
             }
+
+            // Somebody else holds the flag.  Poll it until it looks free and
+            // only then retry the exchange: a failed exchange every iteration
+            // would bounce the cache line between all waiters and delay the
+            // release they are waiting for.
+            while (locked.load(std::memory_order_relaxed))
+                backoff(spins);
         }
     }
 
-    void unlock()
+    bool try_lock() noexcept
     {
-        locked.clear(std::memory_order_release);
+        if (locked.exchange(true, std::memory_order_acquire))
+            return false;
+
+#if EXLIB_DEBUG
+        m_debug_locked.store(true, std::memory_order_relaxed);
+#endif
+        return true;
+    }
+
+    void unlock() noexcept
+    {
+#if EXLIB_DEBUG
+        // Unlocking an unlocked flag silently breaks mutual exclusion.  A
+        // cross-thread unlock is legal (an OSThread constructor can acquire
+        // the flag and its Run() release it), so only the flag state is
+        // checked here, not the identity of the releasing thread.
+        ex_assert(m_debug_locked.exchange(false, std::memory_order_relaxed));
+#endif
+        locked.store(false, std::memory_order_release);
+    }
+
+private:
+    static void backoff(int32_t& spins) noexcept
+    {
+        if (spins < kSpinLimit) {
+            ++spins;
+            cpu_pause();
+        } else {
+            spins = 0;
+            std::this_thread::yield();
+        }
     }
 
 private:
     static const int32_t kSpinLimit = 100;
 
-    std::atomic_flag locked = ATOMIC_FLAG_INIT;
+    std::atomic<bool> locked { false };
+
+#if EXLIB_DEBUG
+    std::atomic<bool> m_debug_locked { false };
+#endif
 };
 }
 

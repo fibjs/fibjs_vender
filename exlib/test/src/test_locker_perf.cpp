@@ -105,6 +105,54 @@ TEST(exlib_lock_perf, per_call_bookkeeping)
     });
 }
 
+namespace {
+
+struct SpinBenchProbe {
+    exlib::spinlock* lock;
+    size_t rounds;
+};
+
+static void spin_bench(void* p)
+{
+    SpinBenchProbe* probe = (SpinBenchProbe*)p;
+
+    for (size_t i = 0; i < probe->rounds; i++) {
+        probe->lock->lock();
+        probe->lock->unlock();
+    }
+}
+
+} // namespace
+
+// Contended acquisition is where the test-and-test-and-set loop matters: the
+// waiters poll with a plain load instead of hammering the flag with an
+// exchange on every iteration.
+TEST(exlib_lock_perf, contended_spinlock)
+{
+    const int kThreads = 4;
+    const size_t kRounds = 200000;
+
+    exlib::spinlock sl;
+    SpinBenchProbe probe = { &sl, kRounds };
+    exlib::Thread_base* threads[kThreads] = { NULL };
+
+    std::printf("[lock perf] contended spinlock\n");
+
+    double t0 = now_sec();
+
+    for (int i = 0; i < kThreads; i++)
+        exlib::OSThread::Create(spin_bench, &probe, &threads[i]);
+
+    for (int i = 0; i < kThreads; i++) {
+        threads[i]->join();
+        threads[i]->Unref();
+    }
+
+    double dt = now_sec() - t0;
+
+    std::printf("  %-34s %10.1f ns/acq\n", "exlib::spinlock (4 threads)",
+        dt * 1e9 / (double)(kThreads * kRounds));
+}
 TEST(exlib_lock_perf, uncontended_read_lock)
 {
     exlib::RWLocker rw;

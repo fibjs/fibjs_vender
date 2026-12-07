@@ -84,6 +84,69 @@ TEST(exlib_spinlock, acquires_and_releases_repeatedly)
     }
 }
 
+namespace {
+
+struct TryProbe {
+    exlib::spinlock* lock;
+    int result; // 0 = not run, 1 = acquired, 2 = busy
+};
+
+static void try_probe(void* p)
+{
+    TryProbe* probe = (TryProbe*)p;
+
+    if (probe->lock->try_lock()) {
+        probe->result = 1;
+        probe->lock->unlock();
+    } else {
+        probe->result = 2;
+    }
+}
+
+static void unlock_probe(void* p)
+{
+    ((exlib::spinlock*)p)->unlock();
+}
+
+} // namespace
+
+TEST(exlib_spinlock, try_lock_reports_the_flag_without_blocking)
+{
+    exlib::spinlock lock;
+
+    EXPECT_TRUE(lock.try_lock());
+    // Held by this very thread: try_lock must fail instead of deadlocking.
+    EXPECT_FALSE(lock.try_lock());
+    lock.unlock();
+
+    TryProbe probe = { &lock, 0 };
+
+    lock.lock();
+    sync_run_on_thread(try_probe, &probe);
+    EXPECT_EQ(probe.result, 2);
+    lock.unlock();
+
+    probe.result = 0;
+    sync_run_on_thread(try_probe, &probe);
+    EXPECT_EQ(probe.result, 1);
+
+    EXPECT_TRUE(lock.try_lock());
+    lock.unlock();
+}
+
+// A spinlock is a flag, not an ownership token: an OSThread constructor can
+// acquire it and Run() release it on the new thread (see AsyncIO_ev.cpp).
+TEST(exlib_spinlock, unlock_from_another_thread)
+{
+    exlib::spinlock lock;
+
+    lock.lock();
+    sync_run_on_thread(unlock_probe, &lock);
+
+    EXPECT_TRUE(lock.try_lock());
+    lock.unlock();
+}
+
 // The fallback path has to make progress while the holder keeps the lock for a
 // while: the waiter spins with pause hints, yields, and must still acquire once
 // the lock is released.
