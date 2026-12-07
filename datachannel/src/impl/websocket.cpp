@@ -68,7 +68,7 @@ WebSocket::WebSocket(optional<Configuration> optConfig, certificate_ptr certific
 
 WebSocket::~WebSocket() { PLOG_VERBOSE << "Destroying WebSocket"; }
 
-void WebSocket::open(const string &url) {
+void WebSocket::open(const string &url, const rtc::WebSocket::Headers &headers) {
 	PLOG_VERBOSE << "Opening WebSocket to URL: " << url;
 
 	if (state != State::Closed)
@@ -76,9 +76,9 @@ void WebSocket::open(const string &url) {
 
 	// Modified regex from RFC 3986, see https://www.rfc-editor.org/rfc/rfc3986.html#appendix-B
 	static const char *rs =
-	    R"(^(([^:.@/?#]+):)?(/{0,2}((([^:@]*)(:([^@]*))?)@)?(([^:/?#]*)(:([^/?#]*))?))?([^?#]*)(\?([^#]*))?(#(.*))?)";
+	    R"(^(([^:.@/?#]+):)?(/{0,2}((([^:@]*)(:([^@]*))?)@)?((\[[^\]]*\]|[^:/?#]*)(:([^/?#]*))?))?([^?#]*)(\?([^#]*))?(#(.*))?)";
 
-	static const std::regex r(rs, std::regex::extended);
+	static const std::regex r(rs);
 
 	std::smatch m;
 	if (!std::regex_match(url, m, r) || m[10].length() == 0)
@@ -110,12 +110,11 @@ void WebSocket::open(const string &url) {
 	}
 
 	if (hostname.front() == '[' && hostname.back() == ']') {
-		// IPv6 literal
+		// IPv6 literal, possibly with a zone (RFC 6874: %25 followed by the zone)
 		hostname.erase(hostname.begin());
 		hostname.pop_back();
-	} else {
-		hostname = utils::url_decode(hostname);
 	}
+	hostname = utils::url_decode(hostname);
 
 	string path = m[13];
 	if (path.empty())
@@ -126,7 +125,8 @@ void WebSocket::open(const string &url) {
 
 	mHostname = hostname; // for TLS SNI and Proxy
 	mService = service;   // For proxy
-	std::atomic_store(&mWsHandshake, std::make_shared<WsHandshake>(host, path, config.protocols));
+	std::atomic_store(&mWsHandshake,
+	                  std::make_shared<WsHandshake>(host, path, config.protocols, headers));
 
 	changeState(State::Connecting);
 
@@ -179,13 +179,15 @@ size_t WebSocket::availableAmount() const { return mRecvQueue.amount(); }
 bool WebSocket::changeState(State newState) { return state.exchange(newState) != newState; }
 
 bool WebSocket::outgoing(message_ptr message) {
-	if (state != State::Open || !mWsTransport)
+	// Hold the transport: closeTransports() may release it on another thread meanwhile
+	auto transport = std::atomic_load(&mWsTransport);
+	if (state != State::Open || !transport)
 		throw std::runtime_error("WebSocket is not open");
 
 	if (message->size() > maxMessageSize())
 		throw std::runtime_error("Message size exceeds limit");
 
-	return mWsTransport->send(message);
+	return transport->send(std::move(message));
 }
 
 void WebSocket::incoming(message_ptr message) {
@@ -195,7 +197,7 @@ void WebSocket::incoming(message_ptr message) {
 	}
 
 	if (message->type == Message::String || message->type == Message::Binary) {
-		mRecvQueue.push(message);
+		mRecvQueue.push(std::move(message));
 		triggerAvailable(mRecvQueue.size());
 	}
 }
@@ -235,7 +237,7 @@ shared_ptr<TcpTransport> WebSocket::setTcpTransport(shared_ptr<TcpTransport> tra
 		transport->onBufferedAmount(weak_bind(&WebSocket::triggerBufferedAmount, this, _1));
 
 		transport->onStateChange([this, weak_this = weak_from_this()](State transportState) {
-			if(auto locked = weak_this.lock())
+			if (auto locked = weak_this.lock())
 				std::invoke([=]() {
 					switch (transportState) {
 					case State::Connected:
@@ -251,7 +253,7 @@ shared_ptr<TcpTransport> WebSocket::setTcpTransport(shared_ptr<TcpTransport> tra
 						remoteClose();
 						break;
 					case State::Disconnected:
-						if(state == WebSocket::State::Connecting)
+						if (state == WebSocket::State::Connecting)
 							remoteClose();
 						break;
 					default:
@@ -265,6 +267,11 @@ shared_ptr<TcpTransport> WebSocket::setTcpTransport(shared_ptr<TcpTransport> tra
 		auto pingInterval = config.pingInterval.value_or(10000ms);
 		if (pingInterval > milliseconds::zero())
 			transport->setReadTimeout(pingInterval);
+
+		// Set TCP connect timeout if specified
+		auto connectTimeout = config.tcpConnectionTimeout.value_or(5000ms);
+		if (connectTimeout > milliseconds::zero())
+			transport->setConnectTimeout(connectTimeout);
 
 		scheduleConnectionTimeout();
 
@@ -289,7 +296,7 @@ shared_ptr<HttpProxyTransport> WebSocket::initProxyTransport() {
 			throw std::logic_error("No underlying TCP transport for Proxy transport");
 
 		auto stateChangeCallback = [this, weak_this = weak_from_this()](State transportState) {
-			if(auto locked = weak_this.lock())
+			if (auto locked = weak_this.lock())
 				std::invoke([=]() {
 					switch (transportState) {
 					case State::Connected:
@@ -303,7 +310,7 @@ shared_ptr<HttpProxyTransport> WebSocket::initProxyTransport() {
 						remoteClose();
 						break;
 					case State::Disconnected:
-						if(state == WebSocket::State::Connecting)
+						if (state == WebSocket::State::Connecting)
 							remoteClose();
 						break;
 					default:
@@ -348,7 +355,7 @@ shared_ptr<TlsTransport> WebSocket::initTlsTransport() {
 		}
 
 		auto stateChangeCallback = [this, weak_this = weak_from_this()](State transportState) {
-			if(auto locked = weak_this.lock())
+			if (auto locked = weak_this.lock())
 				std::invoke([=]() {
 					switch (transportState) {
 					case State::Connected:
@@ -359,7 +366,7 @@ shared_ptr<TlsTransport> WebSocket::initTlsTransport() {
 						remoteClose();
 						break;
 					case State::Disconnected:
-						if(state == WebSocket::State::Connecting)
+						if (state == WebSocket::State::Connecting)
 							remoteClose();
 						break;
 					default:
@@ -369,7 +376,14 @@ shared_ptr<TlsTransport> WebSocket::initTlsTransport() {
 				});
 		};
 
-		bool verify = mHostname.has_value() && !config.disableTlsVerification;
+		// The zone of an IPv6 literal only matters to getaddrinfo(), not to TLS. Only an IPv6
+		// literal can contain ':', as the URL regex excludes it from names.
+		optional<string> tlsHost = mHostname;
+		if (tlsHost && tlsHost->find(':') != string::npos)
+			if (auto pos = tlsHost->find('%'); pos != string::npos)
+				tlsHost->resize(pos);
+
+		bool verify = tlsHost.has_value() && !config.disableTlsVerification;
 
 #ifdef _WIN32
 		if (std::exchange(verify, false)) {
@@ -379,12 +393,12 @@ shared_ptr<TlsTransport> WebSocket::initTlsTransport() {
 
 		shared_ptr<TlsTransport> transport;
 		if (verify)
-			transport = std::make_shared<VerifiedTlsTransport>(lower, mHostname.value(),
-			                                                   mCertificate, stateChangeCallback,
+			transport = std::make_shared<VerifiedTlsTransport>(lower, tlsHost.value(), mCertificate,
+			                                                   stateChangeCallback,
 			                                                   config.caCertificatePemFile);
 		else
 			transport =
-			    std::make_shared<TlsTransport>(lower, mHostname, mCertificate, stateChangeCallback);
+			    std::make_shared<TlsTransport>(lower, tlsHost, mCertificate, stateChangeCallback);
 
 		return emplaceTransport(this, &mTlsTransport, std::move(transport));
 
@@ -428,7 +442,7 @@ shared_ptr<WsTransport> WebSocket::initWsTransport() {
 			atomic_store(&mWsHandshake, std::make_shared<WsHandshake>());
 
 		auto stateChangeCallback = [this, weak_this = weak_from_this()](State transportState) {
-			if(auto locked = weak_this.lock())
+			if (auto locked = weak_this.lock())
 				std::invoke([=]() {
 					switch (transportState) {
 					case State::Connected:
