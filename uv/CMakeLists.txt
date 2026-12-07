@@ -11,7 +11,7 @@ include(CheckCCompilerFlag)
 set(CMAKE_C_VISIBILITY_PRESET hidden)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
-set(CMAKE_C_STANDARD 90)
+set(CMAKE_C_STANDARD 11)
 
 option(QEMU "build for qemu" OFF)
 # if(QEMU)
@@ -40,6 +40,7 @@ set(uv_sources
     src/random.c
     src/strscpy.c
 	src/strtok.c
+    src/thread-common.c
     src/threadpool.c
     src/timer.c
     src/uv-common.c
@@ -110,10 +111,6 @@ if(CMAKE_SYSTEM_NAME MATCHES "DragonFly|FreeBSD|NetBSD|OpenBSD")
   list(APPEND uv_sources src/unix/posix-hrtime.c src/unix/bsd-proctitle.c)
 endif()
 
-if(CMAKE_SYSTEM_NAME MATCHES "Android|Linux")
-  list(APPEND uv_sources src/unix/epoll.c)
-endif()
-
 if(APPLE OR CMAKE_SYSTEM_NAME MATCHES "DragonFly|FreeBSD|NetBSD|OpenBSD")
   list(APPEND uv_sources src/unix/bsd-ifaddrs.c src/unix/kqueue.c)
 endif()
@@ -126,10 +123,6 @@ if(APPLE OR CMAKE_SYSTEM_NAME STREQUAL "OpenBSD")
   list(APPEND uv_sources src/unix/random-getentropy.c)
 endif()
 
-if("${BUILD_OS}" STREQUAL "Android")
-  list(APPEND uv_sources src/unix/pthread-fixes.c)
-endif()
-
 if(APPLE)
   list(APPEND uv_defines _DARWIN_UNLIMITED_SELECT=1 _DARWIN_USE_64_BIT_INODE=1)
   list(APPEND uv_sources
@@ -138,17 +131,21 @@ if(APPLE)
        src/unix/fsevents.c)
 endif()
 
-if(CMAKE_SYSTEM_NAME MATCHES "Android|Linux")
+if("${BUILD_OS}" STREQUAL "Android")
+  list(APPEND uv_defines _GNU_SOURCE)
+  list(APPEND uv_sources
+       src/unix/linux.c
+       src/unix/procfs-exepath.c
+       src/unix/random-getentropy.c
+       src/unix/random-getrandom.c
+       src/unix/random-sysctl-linux.c)
+elseif(CMAKE_SYSTEM_NAME MATCHES "Linux")
   list(APPEND uv_defines _GNU_SOURCE _POSIX_C_SOURCE=200112)
   list(APPEND uv_sources
-       src/unix/linux-core.c
-       src/unix/linux-inotify.c
-       src/unix/linux-syscalls.c
+       src/unix/linux.c
        src/unix/procfs-exepath.c
        src/unix/random-getrandom.c
-       src/unix/random-sysctl-linux.c
-	   src/unix/sysinfo-loadavg.c
-	   src/unix/sysinfo-memory.c)
+       src/unix/random-sysctl-linux.c)
 endif()
 
 set(c_flags "${uv_cflags}")
