@@ -36,16 +36,16 @@ extern "C" {
   /* Windows - set up dll import/export decorators. */
 # if defined(BUILDING_UV_SHARED)
     /* Building shared library. */
-#   define UV_EXTERN __declspec(dllexport)
+#   define UV_EXTERN
 # elif defined(USING_UV_SHARED)
     /* Using shared library. */
 #   define UV_EXTERN __declspec(dllimport)
 # else
     /* Building static library. */
-#   define UV_EXTERN /* nothing */
+#   define UV_EXTERN __declspec(dllexport)
 # endif
 #elif defined(__GNUC__)
-# define UV_EXTERN __attribute__((visibility("default")))
+# define UV_EXTERN __attribute__((visibility("default"))) __attribute__((used))
 #else
 # define UV_EXTERN /* nothing */
 #endif
