@@ -71,6 +71,10 @@ File: `CMakeLists.txt`
 Keep these when refreshing:
 
 - `CMAKE_C_STANDARD 11`: libuv 1.53 requires C11.
+- `_WIN32_WINNT=0x0A00`: libuv 1.53 calls
+  `GetSystemTimePreciseAsFileTime()`, which the Windows SDK only declares for
+  `_WIN32_WINNT >= 0x0602`. Upstream uses the Windows 10 baseline; the old
+  `0x0600` definition makes MSVC/clang report an implicit declaration.
 - `-D__QEMU__=1` on Linux: the cross-architecture CI builds run under QEMU and
   libuv uses this to avoid unsupported CPU instructions.
 - Source lists must match the new release. `src/strtok.c` and the
@@ -79,6 +83,28 @@ Keep these when refreshing:
   platform.
 - `set(CMAKE_C_VISIBILITY_PRESET hidden)` is intentional and works together
   with patch 1.
+
+## 5. RISC-V pause encoding
+
+File: `src/uv-common.c`, `uv__cpu_relax()`
+
+Upstream emits the Zihintpause hint as:
+
+```c
+__asm__ volatile(".insn 0x0100000f" ::: "memory");
+```
+
+clang 18's RISC-V integrated assembler rejects the generic `.insn` form with
+`error: expected instruction format`. The local patch emits the same encoding
+as data:
+
+```c
+__asm__ volatile(".word 0x0100000f" ::: "memory");
+```
+
+This keeps the intended `fence w, 0` / `pause` hint on RISC-V 64 without
+requiring a newer assembler. Do not replace it with an empty compiler barrier;
+the spin loop relies on the hint.
 
 ## Obsolete patches
 
@@ -93,13 +119,14 @@ Keep these when refreshing:
 ## Refresh checklist
 
 1. Replace `include/`, `src/`, and `LICENSE` with the new release.
-2. Re-apply patch 1 (`UV_EXTERN`), patch 2 (`accept4` aliases), and patch 3
-   (Android posix_spawn guard).
+2. Re-apply patch 1 (`UV_EXTERN`), patch 2 (`accept4` aliases), patch 3
+   (Android posix_spawn guard), and patch 5 (RISC-V pause encoding).
 3. Update `CMakeLists.txt` source lists against upstream. Keep C11, hidden
-   visibility, `__QEMU__`, and the platform groups.
+   visibility, `_WIN32_WINNT=0x0A00`, `__QEMU__`, and the platform groups.
 4. Verify:
    - `grep -n "define uv__accept4" src/unix/core.c` prints only commented lines.
    - `grep -n 'visibility("default")' include/uv.h`
    - `grep -n "!defined(__ANDROID__)" src/unix/process.c` finds the guard.
+   - `grep -n "0x0100000f" src/uv-common.c` finds the RISC-V encoding.
    - Build release and debug; build Android at API 25 and run
      `fibjs test/net`, `fibjs test/fs`, and `fibjs test/process`.

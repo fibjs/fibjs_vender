@@ -914,7 +914,9 @@ static void uv__cpu_relax(void) {
 #elif (defined(__ppc__) || defined(__ppc64__)) && defined(__APPLE__)
   __asm volatile ("" : : : "memory");
 #elif defined(__riscv) && __riscv_xlen == 64
-  __asm__ volatile(".insn 0x0100000f" ::: "memory");  /* FENCE */
+  /* pause (Zihintpause): fence w, 0.  clang 18's RISC-V integrated assembler
+   * rejects the generic ".insn 0x0100000f" form, so emit the encoding. */
+  __asm__ volatile(".word 0x0100000f" ::: "memory");
 #endif
 }
 

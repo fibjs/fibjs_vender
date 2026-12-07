@@ -48,7 +48,10 @@ set(uv_sources
 	src/version.c)
 
 if(WIN32)
-	list(APPEND uv_defines WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0600)
+	# libuv 1.53 calls GetSystemTimePreciseAsFileTime(), which the Windows SDK
+	# only declares for _WIN32_WINNT >= 0x0602. Match upstream's Windows 10
+	# baseline instead of the old 0x0600 definition.
+	list(APPEND uv_defines WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
 	list(APPEND uv_sources
 		 src/win/async.c
 		 src/win/core.c
