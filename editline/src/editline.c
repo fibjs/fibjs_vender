@@ -57,6 +57,7 @@ typedef struct {
 */
 typedef struct {
     int         Size;
+    int         Cap;		/* allocated Lines slots, HIST_CAP when in sync */
     int         Pos;
     char      **Lines;
 } el_hist_t;
@@ -79,12 +80,17 @@ int               rl_quit;
 int               rl_susp;
 #endif
 
-int               el_hist_size = 15;
+int               el_hist_size = 64;
 static el_hist_t  H = {
     .Size  = 0,
+    .Cap   = 0,
     .Pos   = 0,
     .Lines = NULL,
 };
+
+/* The scrollback holds one more entry than el_hist_size, an editline
+ * tradition; this is the one place that "+ 1" lives. */
+#define HIST_CAP  (el_hist_size + 1)
 
 static char        NILSTR[] = "";
 static const char *el_input = NILSTR;
@@ -95,6 +101,11 @@ static char       CLEAR[]= "\ec";
 static const char *el_term = "dumb";
 static int        Repeat;
 static int        old_point;
+/* Canonical key a cursor jump declares for reposition(): the Home/End keys
+ * arrive as multi-byte escape sequences, so reposition() only sees the
+ * leading ESC and cannot tell them from any other escape.  beg_line() and
+ * end_line() set this so they are repositioned like Ctrl-A / Ctrl-E. */
+static int        repos_key;
 static int        el_push_back;
 static int        el_pushed;
 static int        el_intr_pending;
@@ -113,6 +124,12 @@ static int        Searching = 0;
 static const char *(*search_move)(void);
 static const char *old_prompt = NULL;
 static rl_vcpfunc_t *line_handler = NULL;
+static char       *line_up = "\x1b[A";
+static char       *line_down = "\x1b[B";
+/* Used as a display-column proxy in the wrap math: exact only for a
+ * printable single-width prompt.  A multibyte or escape-bearing prompt
+ * needs a real width (see RL_PROMPT_START/END_IGNORE, issue #48). */
+static int        prompt_len = 0;
 
 int               el_no_echo = 0; /* e.g., under Emacs */
 int               el_no_hist = 0;
@@ -122,6 +139,7 @@ int               rl_end;
 int               rl_meta_chars = 0; /* Display 8-bit chars as the actual char(0) or as `M-x'(1)? */
 int               rl_inhibit_complete = 0;
 char             *rl_line_buffer = NULL;
+static const char *rl_saved_prompt = NULL;
 const char       *rl_prompt = NULL;
 const char       *rl_readline_name = NULL; /* Set by calling program, for conditional parsing of ~/.inputrc - Not supported yet! */
 FILE             *rl_instream = NULL;  /* The stdio stream from which input is read. Defaults to stdin if NULL */
@@ -129,8 +147,6 @@ FILE             *rl_outstream = NULL; /* The stdio stream to which output is fl
 
 /* Declarations. */
 static char     *editinput(int complete);
-static int      utf8_prev_len(const char *buf, int point);
-static int      utf8_next_len(const char *buf, int point, int end);
 #ifdef CONFIG_USE_TERMCAP
 extern char     *tgetstr(const char *, char **);
 extern int      tgetent(char *, const char *);
@@ -143,13 +159,68 @@ extern int      tgetnum(const char *);
 static int is_alpha_num(unsigned char c)
 {
     if (isalnum(c))
-	return 1;
+        return 1;
     if (ISMETA(c))
-	return 1;
+        return 1;
     if (ISCTL(c))
-	return 1;
+        return 1;
 
     return 0;
+}
+
+/* True for a UTF-8 continuation byte (0x80-0xBF), i.e. a trailing byte of
+ * a multibyte glyph.  Continuation bytes occupy zero display columns and
+ * never start a character, so cursor motion steps over a whole glyph. */
+static int utf8_is_cont(unsigned char c)
+{
+    return (c & 0xC0) == 0x80;
+}
+
+/* Number of glyph starts in rl_line_buffer[begin .. begin + count), i.e. the
+ * character count of a byte range.  Equals count for plain ASCII. */
+static int glyph_count(int begin, int count)
+{
+    int n = 0, k;
+
+    for (k = 0; k < count; k++) {
+        if (!utf8_is_cont(rl_line_buffer[begin + k]))
+            n++;
+    }
+
+    return n;
+}
+
+/* Byte offset of the glyph boundary just after pos: skip the start byte and
+ * any UTF-8 continuation bytes that follow it.  Clamped to rl_end. */
+static int next_glyph(int pos)
+{
+    if (pos < rl_end) {
+        do {
+            pos++;
+        } while (pos < rl_end && utf8_is_cont(rl_line_buffer[pos]));
+    }
+
+    return pos;
+}
+
+/* Display columns occupied by rl_line_buffer[0 .. b): one column per glyph,
+ * like the wrap math's byte==column assumption but corrected for multibyte
+ * (continuation bytes add no column).  Equals b for plain ASCII. */
+static int disp_col(int b)
+{
+    return glyph_count(0, b);
+}
+
+/* Inverse of disp_col(): byte offset of the glyph boundary at display
+ * column col.  Clamped to [0, rl_end]. */
+static int disp_col_to_byte(int col)
+{
+    int b = 0;
+
+    while (b < rl_end && col-- > 0)
+        b = next_glyph(b);
+
+    return b;
 }
 
 /*
@@ -161,24 +232,28 @@ static void tty_flush(void)
     ssize_t res;
 
     if (!ScreenCount)
-	return;
+        return;
 
     if (!el_no_echo) {
-	res = write(el_outfd, Screen, ScreenCount);
-	if (res > 0)
-	    ScreenCount = 0;
+        res = write(el_outfd, Screen, ScreenCount);
+        if (res > 0)
+            ScreenCount = 0;
     }
 }
 
 static void tty_put(const char c)
 {
     if (el_no_echo)
-	return;
+        return;
 
     Screen[ScreenCount] = c;
     if (++ScreenCount >= ScreenSize) {
+	char *ptr;
+
         ScreenSize += SCREEN_INC;
-        Screen = realloc(Screen, sizeof(char) * ScreenSize);
+        ptr = realloc(Screen, sizeof(char) * ScreenSize);
+	if (ptr)
+	    Screen = ptr;
     }
 }
 
@@ -205,10 +280,26 @@ static void tty_show(unsigned char c)
     }
 }
 
-static void tty_string(char *p)
+static void tty_string(const char *p)
 {
-    while (*p)
-        tty_show(*p++);
+    int i = disp_col(rl_point) + prompt_len + 1;
+
+    while (*p) {
+        unsigned char c = *p++;
+
+        tty_show(c);
+        if (utf8_is_cont(c))
+            continue;                  /* continuation byte: zero columns */
+        /* The margin glitch forces the terminal's deferred wrap.  A glyph
+         * is echoed one keystroke at a time, so firing it after a multibyte
+         * start byte would split the glyph; let the terminal handle the
+         * wrap natively for those and only glitch on ASCII. */
+        if (i % tty_cols == 0 && c < 0x80) {
+            tty_put(' ');
+            tty_put('\b');
+        }
+        i++;
+    }
 }
 
 static void tty_push(int c)
@@ -223,7 +314,7 @@ int rl_getc(void)
     char c;
 
     do {
-	r = read(el_infd, &c, 1);
+        r = read(el_infd, &c, 1);
     } while (r == -1 && errno == EINTR);
 
     return r == 1 ? c : EOF;
@@ -250,6 +341,14 @@ static void tty_backn(int n)
 {
     while (--n >= 0)
         tty_back();
+}
+
+static void tty_forwardn(int n)
+{
+    char buf[12];
+
+    snprintf(buf, sizeof(buf), "\x1b[%dC", n);
+    tty_puts(buf);
 }
 
 static void tty_info(void)
@@ -291,8 +390,10 @@ void el_print_columns(int ac, char **av)
         if ((j = strlen((char *)av[i])) > longest)
             longest = j;
     }
+
     colwidth = longest + 3;
-    if (colwidth > tty_cols) colwidth = tty_cols;
+    if (colwidth > tty_cols)
+        colwidth = tty_cols;
     cols = tty_cols / colwidth;
 
     tty_puts(NEWLINE);
@@ -304,103 +405,144 @@ void el_print_columns(int ac, char **av)
             if (j + skip < ac) {
                 while (++len < colwidth)
                     tty_put(' ');
-	    }
+            }
         }
 
         tty_puts(NEWLINE);
     }
 }
 
-static void reposition(void)
+static void reposition(int key)
 {
-    int i;
+    int len_with_prompt = prompt_len + disp_col(rl_end);
+    int n =  len_with_prompt / tty_cols;                  /* determine the number of lines */
+    int i = 0;
+    int col;
+
+    /* A Home/End jump arrives as an escape sequence, so reposition() is
+     * passed the leading ESC; honor the canonical key it declared instead. */
+    if (repos_key) {
+        key = repos_key;
+        repos_key = 0;
+    }
 
     tty_put('\r');
-    tty_puts(rl_prompt);
-    for (i = 0; i < rl_point; i++)
+
+    if (n > 0) {
+        int line;
+
+	/* determine num of current line */
+        if (key == CTL('A') || key == CTL('E') || key == rl_kill)
+            line = (prompt_len + disp_col(old_point)) / tty_cols;
+        else
+            line = len_with_prompt / tty_cols;
+
+	/* move to end of line(s) */
+        if (key == CTL('E')) {
+	    int k;
+	    /* Row holding the end of the line and that row's column count.  A
+	     * line ending exactly on a row boundary keeps the cursor in that
+	     * row's last column (deferred wrap), not at the start of the next
+	     * row -- otherwise Ctrl-E steps onto a fresh row below and the
+	     * terminal scrolls the whole line up. */
+	    int last_row  = (len_with_prompt - 1) / tty_cols;  /* = n, less one on an exact fit */
+	    int last_cols = len_with_prompt - last_row * tty_cols;
+
+            for (k = line; k < last_row; k++)
+                tty_puts(line_down);
+
+	    /* redraw only that last row, landing the cursor at its end */
+            i = disp_col_to_byte(disp_col(rl_point) - last_cols);
+        } else {
+	    int k;
+
+	    /* CTRL-A, CTRL-U, insert (end, middle), remove (end, middle) */
+            for (k = line; k > 0; k--)
+                tty_puts(line_up); /* redraw characters until changed data */
+
+            tty_puts(rl_prompt);
+        }
+    } else if (n == 0) {
+        tty_puts(rl_prompt);
+    }
+
+    col = disp_col(i) + prompt_len;
+    for (; i < rl_point; i++) {
         tty_show(rl_line_buffer[i]);
+        /* Look ahead at the next byte, not this one: the wrap newline is
+         * emitted inline with the glyph's bytes, so it must wait until the
+         * whole glyph is written or it would split it.  (tty_string and
+         * ceol guard on the current byte because their boundary action is
+         * a glitch/erase, not a byte of the glyph -- do not unify these.) */
+        if (utf8_is_cont((unsigned char)rl_line_buffer[i + 1]))
+            continue;
+	/* Wrap to the next row only when more characters follow; after the
+	 * final one the cursor stays at the end of this row (deferred wrap),
+	 * so a line ending on a row boundary does not scroll. */
+        if ((++col) % tty_cols == 0 && i + 1 < rl_point)
+            tty_put('\n');
+    }
 }
 
 static void left(el_status_t Change)
 {
-    if (Change == CSmove) {
-        int len;
-        unsigned char prev;
+    if (rl_point) {
+        unsigned char c = rl_line_buffer[rl_point - 1];
 
-        if (rl_point == 0)
-            return;
-
-        len = utf8_prev_len(rl_line_buffer, rl_point);
-        if (len <= 0)
-            len = 1;
-        if (len > rl_point)
-            len = rl_point;
-
-        if (len == 1) {
-            prev = (unsigned char)rl_line_buffer[rl_point - 1];
-            if ((prev & 0x80) == 0) {
+        /* Continuation bytes are zero-width: emit no cursor movement. */
+        if (!utf8_is_cont(c)) {
+            if ((disp_col(rl_point) + prompt_len) % tty_cols == 0) {
+                tty_puts(line_up);
+                tty_forwardn(tty_cols);
+            } else {
                 tty_back();
-                if (ISMETA(prev)) {
-                    if (rl_meta_chars) {
-                        tty_back();
-                        tty_back();
-                    }
-                } else if (ISCTL(prev)) {
+            }
+
+            if (ISMETA(c)) {
+                if (rl_meta_chars) {
+                    tty_back();
                     tty_back();
                 }
-                rl_point--;
-                return;
+            } else if (ISCTL(c)) {
+                tty_back();
             }
         }
-
-        rl_point -= len;
-        reposition();
-        return;
     }
 
-    if (rl_point) {
-	tty_back();
-	if (ISMETA(rl_line_buffer[rl_point - 1])) {
-	    if (rl_meta_chars) {
-		tty_back();
-		tty_back();
-	    }
-	} else if (ISCTL(rl_line_buffer[rl_point - 1])) {
-            tty_back();
-        }
-    }
+    if (Change == CSmove)
+        rl_point--;
 }
 
 static void right(el_status_t Change)
 {
-    if (Change == CSmove) {
-        int len;
-        unsigned char cur;
+    unsigned char c = rl_line_buffer[rl_point];
 
-        if (rl_point >= rl_end)
-            return;
+    /* A continuation byte is zero-width, so it never triggers a wrap. */
+    if (!utf8_is_cont(c) && (disp_col(rl_point) + prompt_len + 1) % tty_cols == 0)
+        tty_put('\n');
+    else
+        tty_show(c);
 
-        len = utf8_next_len(rl_line_buffer, rl_point, rl_end);
-        if (len <= 0)
-            len = 1;
-        if (rl_point + len > rl_end)
-            len = rl_end - rl_point;
+    if (Change == CSmove)
+        rl_point++;
+}
 
-        if (len == 1) {
-            cur = (unsigned char)rl_line_buffer[rl_point];
-            if ((cur & 0x80) == 0) {
-                tty_show(cur);
-                rl_point++;
-                return;
-            }
-        }
+/* Step the cursor one whole glyph, skipping trailing UTF-8 continuation
+ * bytes.  Layered on the byte-granular left()/right() so the per-byte
+ * callers (word, case, transpose) keep working unchanged. */
+static void glyph_right(void)
+{
+    int next = next_glyph(rl_point);
 
-        rl_point += len;
-        reposition();
-        return;
-    }
+    while (rl_point < next)
+        right(CSmove);
+}
 
-    tty_show(rl_line_buffer[rl_point]);
+static void glyph_left(void)
+{
+    do {
+        left(CSmove);
+    } while (rl_point > 0 && utf8_is_cont(rl_line_buffer[rl_point]));
 }
 
 el_status_t el_ring_bell(void)
@@ -431,55 +573,28 @@ static el_status_t do_macro(int c)
 /* Skip forward to start of next word. If @move is set we also move the cursor. */
 static el_status_t do_forward(el_status_t move)
 {
-    int rep;
-    int reps = (Repeat == NO_ARG) ? 1 : Repeat;
+    int         i;
+    char        *p;
 
-    for (rep = 0; rep < reps; rep++) {
-        int point = rl_point;
+    i = 0;
+    do {
+        p = &rl_line_buffer[rl_point];
 
         /* Skip leading whitespace, like FSF Readline */
-        while (point < rl_end) {
-            unsigned char ch = (unsigned char)rl_line_buffer[point];
-            int len;
-            if (!(ch == ' ' || !is_alpha_num(ch)))
-                break;
-            len = utf8_next_len(rl_line_buffer, point, rl_end);
-            if (len <= 0)
-                len = 1;
-            point += len;
+        for ( ; rl_point < rl_end && (p[0] == ' ' || !is_alpha_num(p[0])); rl_point++, p++) {
+            if (move == CSmove)
+                right(CSstay);
         }
 
         /* Skip to end of word, if inside a word. */
-        while (point < rl_end) {
-            unsigned char ch = (unsigned char)rl_line_buffer[point];
-            int len;
-            if (!is_alpha_num(ch))
-                break;
-            len = utf8_next_len(rl_line_buffer, point, rl_end);
-            if (len <= 0)
-                len = 1;
-            point += len;
+        for (; rl_point < rl_end && is_alpha_num(p[0]); rl_point++, p++) {
+            if (move == CSmove)
+                right(CSstay);
         }
-
-        /* Skip to next word, or skip leading white space if outside a word. */
-        while (point < rl_end) {
-            unsigned char ch = (unsigned char)rl_line_buffer[point];
-            int len;
-            if (!(ch == ' ' || !is_alpha_num(ch)))
-                break;
-            len = utf8_next_len(rl_line_buffer, point, rl_end);
-            if (len <= 0)
-                len = 1;
-            point += len;
-        }
-
-        rl_point = point;
-        if (move == CSmove)
-            reposition();
 
         if (rl_point == rl_end)
             break;
-    }
+    } while (++i < Repeat);
 
     return CSstay;
 }
@@ -501,11 +616,15 @@ static el_status_t do_case(el_case_t type)
             end = rl_end;
 
         for (i = rl_point, p = &rl_line_buffer[i]; rl_point < end; p++) {
-	    if ((type == TOupper) || (type == TOcapitalize && rl_point == i)) {
-                if (islower((unsigned char)*p))
-                    *p = (char)toupper((unsigned char)*p);
-            } else if (isupper((unsigned char)*p)) {
-                *p = (char)tolower((unsigned char)*p);
+            /* Only fold ASCII; a multibyte glyph's bytes must be left as-is,
+             * else a single-byte locale's toupper/tolower corrupts them. */
+            if ((unsigned char)*p < 0x80) {
+                if ((type == TOupper) || (type == TOcapitalize && rl_point == i)) {
+                    if (islower((unsigned char)(*p)))
+                        *p = toupper((unsigned char)(*p));
+                } else if (isupper((unsigned char)(*p))) {
+                    *p = tolower((unsigned char)(*p));
+                }
             }
             right(CSmove);
         }
@@ -532,38 +651,63 @@ static el_status_t case_cap_word(void)
 static void ceol(void)
 {
     int         extras = 0;
-    int         i;
+    int         base, col, i;
     char        *p;
 
     while (rl_point < 0) {
         tty_put(' ');
-	rl_point++;
-	extras++;
+        rl_point++;
     }
 
+    base = disp_col(rl_point) + prompt_len;
+    col = base;
     for (i = rl_point, p = &rl_line_buffer[i]; i <= rl_end; i++, p++) {
-        tty_put(' ');
+        if (utf8_is_cont((unsigned char)*p))
+            continue;               /* continuation byte: no display column */
+        if ((++col) % tty_cols == 0) {
+            tty_put(' ');
+            tty_put('\n');
+        }
+        else
+            tty_put(' ');
         if (ISMETA(*p)) {
-	    if (rl_meta_chars) {
-		tty_put(' ');
-		tty_put(' ');
-		extras += 2;
-	    }
-	} else if (ISCTL(*p)) {
+            if (rl_meta_chars) {
+                tty_put(' ');
+                tty_put(' ');
+                extras += 2;
+            }
+        } else if (ISCTL(*p)) {
             tty_put(' ');
             extras++;
         }
     }
 
-    for (i += extras; i > rl_point; i--)
-        tty_back();
+    for (col += extras; col > base; col--) {
+        if (col % tty_cols == 0) {
+            tty_puts(line_up);
+            tty_forwardn(tty_cols);
+        } else {
+            tty_back();
+        }
+    }
 }
 
 static void clear_line(void)
 {
+    int n = (disp_col(rl_point) + prompt_len) / tty_cols;
     rl_point = -(int)strlen(rl_prompt);
-    tty_put('\r');
+
+    if (n > 0) {
+        for(int k = 0; k < n; k++)
+            tty_puts(line_up);
+        tty_put('\r');
+    }
+    else {
+        tty_put('\r');
+    }
+
     ceol();
+
     rl_point = 0;
     rl_end = 0;
     rl_line_buffer[0] = '\0';
@@ -578,7 +722,7 @@ static el_status_t insert_string(const char *p)
 
     len = strlen(p);
     if (rl_end + len >= Length) {
-	line = malloc(sizeof(char) * (Length + len + MEM_INC));
+        line = malloc(sizeof(char) * (Length + len + MEM_INC));
         if (!line)
             return CSstay;
 
@@ -615,14 +759,15 @@ int rl_insert_text(const char *text)
 
 static el_status_t redisplay(int cls)
 {
-    if (cls && rl_point == 0 && rl_end == 0)
-	tty_puts(CLEAR);
+    if (cls)
+        tty_puts(CLEAR);
     else
-	tty_puts("\r\e[K");
+        tty_puts("\r\e[K");
 
     tty_puts(rl_prompt);
+    rl_point = 0;
     tty_string(rl_line_buffer);
-
+    rl_point = rl_end;
     return CSmove;
 }
 
@@ -661,7 +806,7 @@ static el_status_t do_insert_hist(const char *p)
     clear_line();
 
     rl_point = 0;
-    reposition();
+    reposition(EOF);
     rl_end = 0;
 
     return insert_string(p);
@@ -683,7 +828,7 @@ static el_status_t do_hist(const char *(*move)(void))
 static el_status_t h_next(void)
 {
     if (el_no_hist)
-	return CSstay;
+        return CSstay;
 
     return do_hist(el_next_hist);
 }
@@ -691,7 +836,7 @@ static el_status_t h_next(void)
 static el_status_t h_prev(void)
 {
     if (el_no_hist)
-	return CSstay;
+        return CSstay;
 
     return do_hist(el_prev_hist);
 }
@@ -764,7 +909,7 @@ static const char *search_hist(const char *search, const char *(*move)(void))
 
 static el_status_t h_search_end(const char *p)
 {
-    rl_prompt = old_prompt;
+    rl_set_prompt(old_prompt);
     Searching = 0;
 
     if (el_intr_pending > 0) {
@@ -791,13 +936,13 @@ static el_status_t h_search(void)
 
     clear_line();
     old_prompt = rl_prompt;
-    rl_prompt = "Search: ";
-    tty_puts(rl_prompt);
+    rl_set_prompt("Search: ");
+    reposition(EOF);
 
     search_move = Repeat == NO_ARG ? el_prev_hist : el_next_hist;
     if (line_handler) {
-	editinput(0);
-	return CSstay;
+        editinput(0);
+        return CSstay;
     }
 
     return h_search_end(editinput(1));
@@ -806,22 +951,12 @@ static el_status_t h_search(void)
 static el_status_t fd_char(void)
 {
     int i = 0;
-    int reps = (Repeat == NO_ARG) ? 1 : Repeat;
 
-    for (i = 0; i < reps; i++) {
-        int len;
-
+    do {
         if (rl_point >= rl_end)
             break;
-
-        len = utf8_next_len(rl_line_buffer, rl_point, rl_end);
-        if (len <= 0)
-            break;
-
-        rl_point += len;
-        reposition();
-    }
-
+        glyph_right();
+    } while (++i < Repeat);
     return CSstay;
 }
 
@@ -840,70 +975,6 @@ static void save_yank(int begin, int i)
         memcpy(Yanked, &rl_line_buffer[begin], i);
         Yanked[i] = '\0';
     }
-}
-
-static int utf8_expected_len(unsigned char lead)
-{
-    if ((lead & 0x80) == 0x00)
-        return 1;
-    if ((lead & 0xE0) == 0xC0)
-        return 2;
-    if ((lead & 0xF0) == 0xE0)
-        return 3;
-    if ((lead & 0xF8) == 0xF0)
-        return 4;
-    return 1;
-}
-
-static int utf8_prev_len(const char *buf, int point)
-{
-    int start;
-    int len;
-    int expected;
-
-    if (point <= 0)
-        return 0;
-
-    start = point - 1;
-    /* Walk back over UTF-8 continuation bytes (10xxxxxx). */
-    while (start > 0 && ((unsigned char)buf[start] & 0xC0) == 0x80)
-        start--;
-
-    len = point - start;
-    if (len <= 0)
-        return 0;
-    if (len > 4)
-        return 1;
-
-    expected = utf8_expected_len((unsigned char)buf[start]);
-    if (expected != len)
-        return 1;
-
-    return len;
-}
-
-static int utf8_next_len(const char *buf, int point, int end)
-{
-    int len;
-    int expected;
-
-    if (point < 0 || point >= end)
-        return 0;
-
-    expected = utf8_expected_len((unsigned char)buf[point]);
-    if (expected <= 1)
-        return 1;
-
-    if (point + expected > end)
-        return 1;
-
-    /* Validate continuation bytes. */
-    for (len = 1; len < expected; len++) {
-        if (((unsigned char)buf[point + len] & 0xC0) != 0x80)
-            return 1;
-    }
-
-    return expected;
 }
 
 static el_status_t delete_string(int count)
@@ -936,12 +1007,14 @@ static el_status_t delete_string(int count)
     if (rl_point + count > rl_end && (count = rl_end - rl_point) <= 0)
         return CSstay;
 
-    if (count > 1)
+    /* Yank the deletion only when it spans more than one whole glyph. */
+    if (glyph_count(rl_point, count) > 1)
         save_yank(rl_point, count);
 
     for (p = &rl_line_buffer[rl_point], i = rl_end - (rl_point + count) + 1; --i >= 0; p++)
         p[0] = p[count];
     ceol();
+
     rl_end -= count;
     tty_string(&rl_line_buffer[rl_point]);
 
@@ -951,52 +1024,27 @@ static el_status_t delete_string(int count)
 static el_status_t bk_char(void)
 {
     int i = 0;
-    int reps = (Repeat == NO_ARG) ? 1 : Repeat;
 
-    for (i = 0; i < reps; i++) {
-        int len;
-
+    do {
         if (rl_point == 0)
             break;
-
-        len = utf8_prev_len(rl_line_buffer, rl_point);
-        if (len <= 0)
-            break;
-
-        rl_point -= len;
-        reposition();
-    }
+        glyph_left();
+    } while (++i < Repeat);
 
     return CSstay;
 }
 
 static el_status_t bk_del_char(void)
 {
-    int n;
-    int total = 0;
-    int point = rl_point;
-    int reps = (Repeat == NO_ARG) ? 1 : Repeat;
+    int start = rl_point, n = 0;
 
-    for (n = 0; n < reps; n++) {
-        int len;
-
-        if (point == 0)
+    do {
+        if (rl_point == 0)
             break;
+        glyph_left();
+    } while (++n < Repeat);
 
-        len = utf8_prev_len(rl_line_buffer, point);
-        if (len <= 0)
-            break;
-
-        point -= len;
-        total += len;
-    }
-
-    if (total <= 0)
-        return el_ring_bell();
-
-    rl_point = point;
-    reposition();
-    return delete_string(total);
+    return delete_string(start - rl_point);
 }
 
 static el_status_t kill_line(void)
@@ -1007,7 +1055,7 @@ static el_status_t kill_line(void)
         if (Repeat < rl_point) {
             i = rl_point;
             rl_point = Repeat;
-            reposition();
+            reposition(EOF);
             delete_string(i - rl_point);
         } else if (Repeat > rl_point) {
             right(CSmove);
@@ -1058,6 +1106,7 @@ static el_status_t beg_line(void)
 {
     if (rl_point) {
         rl_point = 0;
+        repos_key = CTL('A');
         return CSmove;
     }
 
@@ -1068,6 +1117,7 @@ static el_status_t end_line(void)
 {
     if (rl_point != rl_end) {
         rl_point = rl_end;
+        repos_key = CTL('E');
         return CSmove;
     }
 
@@ -1076,36 +1126,14 @@ static el_status_t end_line(void)
 
 static el_status_t del_char(void)
 {
-    int n;
-    int total = 0;
-    int reps;
+    int glyphs = Repeat == NO_ARG ? 1 : Repeat;
+    int pos = rl_point;
 
-    if (Repeat == NO_ARG) {
-        if (rl_point == rl_end)
-            return CSeof;
-        reps = 1;
-    } else {
-        reps = Repeat;
-    }
+    /* Span forward over whole glyphs so a multibyte character deletes as one. */
+    while (glyphs-- > 0 && pos < rl_end)
+        pos = next_glyph(pos);
 
-    for (n = 0; n < reps; n++) {
-        int len;
-
-        if (rl_point >= rl_end)
-            break;
-
-        len = utf8_next_len(rl_line_buffer, rl_point, rl_end);
-        if (len <= 0)
-            break;
-        total += len;
-        rl_point += len;
-    }
-
-    if (total <= 0)
-        return CSstay;
-
-    rl_point -= total;
-    return delete_string(total);
+    return delete_string(pos - rl_point);
 }
 
 el_status_t el_del_char(void)
@@ -1120,48 +1148,20 @@ static el_status_t fd_word(void)
 
 static el_status_t bk_word(void)
 {
-    int rep;
-    int reps = (Repeat == NO_ARG) ? 1 : Repeat;
+    int         i;
+    char        *p;
 
-    for (rep = 0; rep < reps; rep++) {
-        int point = rl_point;
+    i = 0;
+    do {
+        for (p = &rl_line_buffer[rl_point]; p > rl_line_buffer && !is_alpha_num(p[-1]); p--)
+            left(CSmove);
 
-        while (point > 0) {
-            int len = utf8_prev_len(rl_line_buffer, point);
-            int prev;
-            unsigned char ch;
-            if (len <= 0)
-                len = 1;
-            if (len > point)
-                len = point;
-            prev = point - len;
-            ch = (unsigned char)rl_line_buffer[prev];
-            if (is_alpha_num(ch))
-                break;
-            point = prev;
-        }
-
-        while (point > 0) {
-            int len = utf8_prev_len(rl_line_buffer, point);
-            int prev;
-            unsigned char ch;
-            if (len <= 0)
-                len = 1;
-            if (len > point)
-                len = point;
-            prev = point - len;
-            ch = (unsigned char)rl_line_buffer[prev];
-            if (isblank(ch) || !is_alpha_num(ch))
-                break;
-            point = prev;
-        }
-
-        rl_point = point;
-        reposition();
+        for (; p > rl_line_buffer && !isblank(p[-1]) && is_alpha_num(p[-1]); p--)
+            left(CSmove);
 
         if (rl_point == 0)
             break;
-    }
+    } while (++i < Repeat);
 
     return CSstay;
 }
@@ -1175,51 +1175,85 @@ static el_status_t meta(void)
         return CSeof;
 
 #ifdef CONFIG_ANSI_ARROWS
+    /* See: https://en.wikipedia.org/wiki/ANSI_escape_code */
+    /* Recognize ANSI escapes for `Meta+Left` and `Meta+Right`. */
+    if (c == '\e') {
+        switch (tty_get()) {
+        case '[':
+        {
+            switch (tty_get()) {
+            /* \e\e[C = Meta+Left */
+            case 'C': return fd_word();
+            /* \e\e[D = Meta+Right */
+            case 'D': return bk_word();
+            default:
+                break;
+            }
+
+            return el_ring_bell();
+        }
+        default:
+            break;
+        }
+
+        return el_ring_bell();
+    }
+
     /* Also include VT-100 arrows. */
     if (c == '[' || c == 'O') {
         switch (tty_get()) {
-	case EOF:  return CSeof;
-	case '1':
-	{
-	    char seq[4] = { 0 };
+        case EOF:  return CSeof;
+        case '1':
+        {
+            char seq[4] = { 0 };
+            seq[0] = tty_get();
 
-	    for (c = 0; c < 3; c++)
-		seq[c] = tty_get();
+            /* \e[1~ */
+            if (seq[0] == '~')
+                return beg_line(); /* Home */
 
-	    if (!strncmp(seq, ";5C", 3))
-		return fd_word(); /* Ctrl+Right */
-	    if (!strncmp(seq, ";5D", 3))
-		return bk_word(); /* Ctrl+Left */
+            for (c = 1; c < 3; c++)
+                seq[c] = tty_get();
 
-	    break;
-	}
-	case '2':  tty_get(); return CSstay;     /* Insert */
-	case '3':  tty_get(); return del_char(); /* Delete */
-	case '5':  tty_get(); return CSstay;     /* PgUp */
-	case '6':  tty_get(); return CSstay;     /* PgDn */
-	case 'A':  return h_prev();              /* Up */
-	case 'B':  return h_next();              /* Down */
-	case 'C':  return fd_char();             /* Left */
-	case 'D':  return bk_char();             /* Right */
-	case 'F':  return end_line();            /* End */
-	case 'H':  return beg_line();            /* Home */
-	default:                                 /* Fall through */
-	    break;
+            if (!strncmp(seq, ";5C", 3)
+                || !strncmp(seq, ";3C", 3))
+                return fd_word(); /* \e[1;5C = Ctrl+Right */
+            if (!strncmp(seq, ";5D", 3)
+                || !strncmp(seq, ";3D", 3))
+                return bk_word(); /* \e[1;5D = Ctrl+Left */
+
+            break;
+        }
+        case '2':  tty_get(); return CSstay;     /* Insert */
+        case '3':  tty_get(); return del_char(); /* Delete */
+        case '4':  tty_get(); return end_line(); /* End */
+        case '5':  tty_get(); return CSstay;     /* PgUp */
+        case '6':  tty_get(); return CSstay;     /* PgDn */
+        case '7':  tty_get(); return beg_line(); /* Home (urxvt) */
+        case '8':  tty_get(); return end_line(); /* End (urxvt) */
+        case 'A':  return h_prev();              /* Up */
+        case 'B':  return h_next();              /* Down */
+        case 'C':  return fd_char();             /* Left */
+        case 'D':  return bk_char();             /* Right */
+        case 'F':  return end_line();            /* End */
+        case 'H':  return beg_line();            /* Home */
+        default:                                 /* Fall through */
+            break;
         }
 
-	return el_ring_bell();
+        return el_ring_bell();
     }
 #endif /* CONFIG_ANSI_ARROWS */
 
-    if (isdigit((unsigned char)c)) {
-        for (Repeat = c - '0'; (c = tty_get()) != EOF && isdigit((unsigned char)c); )
+    if (isdigit(c)) {
+        for (Repeat = c - '0'; (c = tty_get()) != EOF && isdigit(c); )
             Repeat = Repeat * 10 + c - '0';
-	tty_push(c);
+        tty_push(c);
 
         return CSstay;
     }
 
-    if (isupper((unsigned char)c))
+    if (isupper(c))
         return do_macro(c);
 
     for (kp = MetaMap; kp->Function; kp++) {
@@ -1239,7 +1273,7 @@ static el_status_t emacs(int c)
     old_point = rl_point;
 
     if (rl_meta_chars && ISMETA(c)) {
-	tty_push(UNMETA(c));
+        tty_push(UNMETA(c));
         return meta();
     }
 
@@ -1249,11 +1283,11 @@ static el_status_t emacs(int c)
     }
 
     if (kp->Function) {
-	s = kp->Function();
-	if (s == CSdispatch)	/* If Function is inhibited. */
-	    s = insert_char(c);
+        s = kp->Function();
+        if (s == CSdispatch)	/* If Function is inhibited. */
+            s = insert_char(c);
     } else {
-	s = insert_char(c);
+        s = insert_char(c);
     }
 
     if (!el_pushed) {
@@ -1266,6 +1300,8 @@ static el_status_t emacs(int c)
 
 static el_status_t tty_special(int c)
 {
+    el_status_t rc;
+
 #ifdef CONFIG_SIGINT
     if (c == rl_intr) {
         el_intr_pending = SIGINT;
@@ -1290,13 +1326,10 @@ static el_status_t tty_special(int c)
         return bk_del_char();
 
     if (c == rl_kill) {
-        if (rl_point != 0) {
-            rl_point = 0;
-            reposition();
-        }
-        Repeat = NO_ARG;
-
-	return kill_line();
+	Repeat = rl_point;
+	rc = bk_del_char();
+	Repeat = NO_ARG;
+	return rc;
     }
 
 #ifdef CONFIG_EOF
@@ -1312,63 +1345,99 @@ static char *editinput(int complete)
     int c;
 
     do {
-	c = tty_get();
-	if (c == EOF)
-	    break;
+        c = tty_get();
+        if (c == EOF)
+            break;
 
         switch (tty_special(c)) {
-	case CSdone:
-	    return rl_line_buffer;
+        case CSdone:
+            return rl_line_buffer;
 
-	case CSeof:
-	    return NULL;
+        case CSeof:
+            return NULL;
 
-	case CSsignal:
-	    return (char *)"";
+        case CSsignal:
+            return (char *)"";
 
-	case CSmove:
-	    reposition();
-	    break;
+        case CSmove:
+            reposition(c);
+            break;
 
-	case CSdispatch:
-	    switch (emacs(c)) {
-	    case CSdone:
-		return rl_line_buffer;
+        case CSdispatch:
+            switch (emacs(c)) {
+            case CSdone:
+                return rl_line_buffer;
 
-	    case CSeof:
-		return NULL;
+            case CSeof:
+                return NULL;
 
-	    case CSsignal:
-		return (char *)"";
+            case CSsignal:
+                return (char *)"";
 
-	    case CSmove:
-		reposition();
-		break;
+            case CSmove:
+                reposition(c);
+                break;
 
-	    case CSdispatch:
-	    case CSstay:
-		break;
-	    }
-	    break;
+            case CSdispatch:
+            case CSstay:
+                break;
+            }
+            break;
 
-	case CSstay:
-	    break;
+        case CSstay:
+            break;
         }
     } while (complete);
 
     return NULL;
 }
 
+/* (Re)size the scrollback to hold HIST_CAP entries.  Called before every
+ * add so a change to el_hist_size takes effect and never overflows the
+ * buffer.  Growing keeps all entries; shrinking discards the oldest ones
+ * that no longer fit. */
+/* Evict the oldest history entry, shifting the rest down. */
+static void hist_drop_oldest(void)
+{
+    int i;
+
+    free(H.Lines[0]);
+    for (i = 1; i < H.Size; i++)
+        H.Lines[i - 1] = H.Lines[i];
+    H.Size--;
+}
+
 static void hist_alloc(void)
 {
-    if (!H.Lines)
-	H.Lines = calloc(el_hist_size, sizeof(char *));
+    char **lines;
+    int    i;
+
+    if (H.Lines && H.Cap == HIST_CAP)
+        return;
+
+    while (H.Size > HIST_CAP)
+        hist_drop_oldest();
+
+    lines = realloc(H.Lines, HIST_CAP * sizeof(char *));
+    if (!lines)
+        return;			/* keep the existing buffer on failure */
+
+    for (i = H.Size; i < HIST_CAP; i++)
+        lines[i] = NULL;	/* clear unused tail, so free() stays safe */
+
+    H.Lines = lines;
+    H.Cap   = HIST_CAP;
+    if (H.Pos >= H.Size)
+        H.Pos = H.Size > 0 ? H.Size - 1 : 0;
 }
 
 static void hist_add(const char *p)
 {
-    int i;
     char *s;
+
+    hist_alloc();
+    if (!H.Lines)
+        return;
 
 #ifdef CONFIG_UNIQUE_HISTORY
     if (H.Size && strcmp(p, H.Lines[H.Size - 1]) == 0)
@@ -1379,14 +1448,9 @@ static void hist_add(const char *p)
     if (s == NULL)
         return;
 
-    if (H.Size < el_hist_size) {
-        H.Lines[H.Size++] = s;
-    } else {
-        free(H.Lines[0]);
-        for (i = 0; i < el_hist_size - 1; i++)
-            H.Lines[i] = H.Lines[i + 1];
-        H.Lines[i] = s;
-    }
+    if (H.Size == HIST_CAP)		/* full: make room by evicting the oldest */
+        hist_drop_oldest();
+    H.Lines[H.Size++] = s;
     H.Pos = H.Size - 1;
 }
 
@@ -1395,11 +1459,11 @@ static char *read_redirected(void)
     int         size = MEM_INC;
     char        *p;
     char        *line;
-    char        *end;
+    const char  *end;
 
     p = line = malloc(sizeof(char) * size);
     if (!p)
-	return NULL;
+        return NULL;
 
     end = p + size;
     while (1) {
@@ -1407,9 +1471,12 @@ static char *read_redirected(void)
             int oldpos = end - line;
 
             size += MEM_INC;
-            p = line = realloc(line, sizeof(char) * size);
-	    if (!p)
-		return NULL;
+            p = realloc(line, sizeof(char) * size);
+            if (!p) {
+		free(line);
+                return NULL;
+	    }
+	    line = p;
             end = p + size;
 
             p += oldpos;        /* Continue where we left off... */
@@ -1421,7 +1488,7 @@ static char *read_redirected(void)
             return NULL;
         }
 
-	if (*p == '\n')
+        if (*p == '\n')
             break;
         p++;
     }
@@ -1452,32 +1519,51 @@ void rl_reset_terminal(const char *terminal_name)
 
 #ifdef CONFIG_USE_TERMCAP
     bp = buf;
-    if (-1 != tgetent(buf, el_term)) {
-	if ((backspace = tgetstr("le", &bp)) != NULL)
-	    backspace = strdup(backspace);
-	tty_cols = tgetnum("co");
-	tty_rows = tgetnum("li");
+    if (1 == tgetent(buf, el_term)) {
+        char *maybe_backspace = tgetstr("le", &bp);
+        if (maybe_backspace != NULL)
+            backspace = strdup(maybe_backspace);
+        tty_cols = tgetnum("co");
+        tty_rows = tgetnum("li");
     }
     /* Make sure to check width & rows and fallback to TIOCGWINSZ if available. */
 #endif
 
     if (tty_cols <= 0 || tty_rows <= 0) {
 #ifdef TIOCGWINSZ
-	if (ioctl(el_outfd, TIOCGWINSZ, &W) >= 0 && W.ws_col > 0 && W.ws_row > 0) {
-	    tty_cols = (int)W.ws_col;
-	    tty_rows = (int)W.ws_row;
-	    return;
-	}
+        if (ioctl(el_outfd, TIOCGWINSZ, &W) >= 0 && W.ws_col > 0 && W.ws_row > 0) {
+            tty_cols = (int)W.ws_col;
+            tty_rows = (int)W.ws_row;
+            return;
+        }
 #endif
-	tty_cols = SCREEN_COLS;
-	tty_rows = SCREEN_ROWS;
+        tty_cols = SCREEN_COLS;
+        tty_rows = SCREEN_ROWS;
     }
+}
+
+void rl_set_prompt(const char *prompt)
+{
+    if (prompt)
+        rl_prompt = prompt;
+    prompt_len = strlen(rl_prompt);
+}
+
+void rl_save_prompt(void)
+{
+    rl_saved_prompt = rl_prompt;
+}
+
+void rl_restore_prompt(void)
+{
+    if (rl_saved_prompt)
+        rl_set_prompt(rl_saved_prompt);
 }
 
 void rl_initialize(void)
 {
     if (!rl_prompt)
-	rl_prompt = "? ";
+        rl_set_prompt("? ");
 
     hist_alloc();
 
@@ -1496,43 +1582,24 @@ void rl_uninitialize(void)
 
     /* Uninitialize the history */
     if (H.Lines) {
-	for (i = 0; i < el_hist_size; i++) {
-	    if (H.Lines[i])
-		free(H.Lines[i]);
-	    H.Lines[i] = NULL;
-	}
-	free(H.Lines);
-	H.Lines = NULL;
+        for (i = 0; i < H.Size; i++)
+            free(H.Lines[i]);
+        free(H.Lines);
+        H.Lines = NULL;
     }
     H.Size = 0;
+    H.Cap = 0;
     H.Pos = 0;
 
     if (old_search)
-	free(old_search);
+        free(old_search);
     old_search = NULL;
 
     /* Uninitialize the line buffer */
     if (rl_line_buffer)
-	free(rl_line_buffer);
+        free(rl_line_buffer);
     rl_line_buffer = NULL;
     Length = 0;
-}
-
-static const char *rl_saved_prompt = NULL;
-void rl_save_prompt(void)
-{
-    rl_saved_prompt = rl_prompt;
-}
-
-void rl_restore_prompt(void)
-{
-    if (rl_saved_prompt)
-	rl_prompt = rl_saved_prompt;
-}
-
-void rl_set_prompt(const char *prompt)
-{
-    rl_prompt = prompt;
 }
 
 void rl_clear_message(void)
@@ -1540,7 +1607,7 @@ void rl_clear_message(void)
     /* Nothing to do atm. */
 }
 
-void rl_forced_update_display()
+void rl_forced_update_display(void)
 {
     redisplay(0);
     tty_flush();
@@ -1552,9 +1619,9 @@ static int el_prep(const char *prompt)
 
     if (!rl_line_buffer) {
         Length = MEM_INC;
-	rl_line_buffer = malloc(sizeof(char) * Length);
+        rl_line_buffer = malloc(sizeof(char) * Length);
         if (!rl_line_buffer)
-	    return -1;
+            return -1;
     }
 
     tty_info();
@@ -1563,18 +1630,19 @@ static int el_prep(const char *prompt)
     ScreenSize = SCREEN_INC;
     Screen = malloc(sizeof(char) * ScreenSize);
     if (!Screen)
-	return -1;
+        return -1;
 
-    rl_prompt = prompt ? prompt : NILSTR;
+    rl_set_prompt(prompt);
+
     if (el_no_echo) {
-	int old = el_no_echo;
+        int old = el_no_echo;
 
-	el_no_echo = 0;
-	tty_puts(rl_prompt);
-	tty_flush();
-	el_no_echo = old;
+        el_no_echo = 0;
+        tty_puts(rl_prompt);
+        tty_flush();
+        el_no_echo = old;
     } else {
-	tty_puts(rl_prompt);
+        tty_puts(rl_prompt);
     }
 
     Repeat = NO_ARG;
@@ -1595,8 +1663,8 @@ static char *el_deprep(char *line)
 
     rl_deprep_term_function();
     if (Screen) {
-	free(Screen);
-	Screen = NULL;
+        free(Screen);
+        Screen = NULL;
     }
 
     free(H.Lines[--H.Size]);
@@ -1604,14 +1672,14 @@ static char *el_deprep(char *line)
 
     /* Add to history, unless no-echo or no-history mode ... */
     if (!el_no_echo && !el_no_hist) {
-	if (line != NULL && *line != '\0')
-	    hist_add(line);
+        if (line != NULL && *line != '\0')
+            hist_add(line);
     }
 
     if (el_intr_pending > 0) {
-	int signo = el_intr_pending;
+        int signo = el_intr_pending;
 
-	el_intr_pending = 0;
+        el_intr_pending = 0;
         kill(getpid(), signo);
     }
 
@@ -1621,7 +1689,7 @@ static char *el_deprep(char *line)
 void rl_callback_handler_install(const char *prompt, rl_vcpfunc_t *lhandler)
 {
     if (!lhandler)
-	return;
+        return;
     line_handler = lhandler;
 
     /*
@@ -1649,8 +1717,8 @@ void rl_callback_read_char(void)
     char *line;
 
     if (!line_handler) {
-	errno = EINVAL;
-	return;
+        errno = EINVAL;
+        return;
     }
 
     /*
@@ -1658,26 +1726,26 @@ void rl_callback_read_char(void)
      * This is the only point where we can tell user
      */
     if (!Screen || !rl_line_buffer) {
-	errno = ENOMEM;
-	line_handler(el_deprep(NULL));
-	return;
+        errno = ENOMEM;
+        line_handler(el_deprep(NULL));
+        return;
     }
 
     line = editinput(0);
     if (line) {
-	char *l;
+        char *l;
 
-	if (Searching) {
-	    h_search_end(line);
-	    tty_flush();
-	    return;
-	}
+        if (Searching) {
+            h_search_end(line);
+            tty_flush();
+            return;
+        }
 
-	l = el_deprep(line);
-	line_handler(l);
+        l = el_deprep(line);
+        line_handler(l);
 
-	if (el_prep(rl_prompt))
-	    line_handler(NULL);
+        if (el_prep(rl_prompt))
+            line_handler(NULL);
     }
     tty_flush();
 }
@@ -1685,7 +1753,7 @@ void rl_callback_read_char(void)
 void rl_callback_handler_remove(void)
 {
     if (!line_handler)
-	return;
+        return;
 
     el_deprep(NULL);
     line_handler = NULL;
@@ -1703,7 +1771,7 @@ char *readline(const char *prompt)
     }
 
     if (el_prep(prompt))
-	return NULL;
+        return NULL;
 
     return el_deprep(editinput(1));
 }
@@ -1721,45 +1789,86 @@ void add_history(const char *p)
 }
 
 
+/* Read one newline-terminated line of any length, growing the buffer as
+ * needed.  Returns an allocated string without the trailing newline, or
+ * NULL at end of file.  A fixed buffer would split long lines (and chop a
+ * byte mid-glyph for multibyte input) across separate history entries. */
+static char *read_line(FILE *fp)
+{
+    size_t len = 0, size = MEM_INC;
+    char *line, *tmp;
+    int c;
+
+    line = malloc(size);
+    if (!line)
+	return NULL;
+
+    while ((c = getc(fp)) != EOF && c != '\n') {
+	if (len + 1 >= size) {
+	    tmp = realloc(line, size + MEM_INC);
+	    if (!tmp) {
+		free(line);
+		return NULL;
+	    }
+	    line = tmp;
+	    size += MEM_INC;
+	}
+	line[len++] = (char)c;
+    }
+
+    if (c == EOF && len == 0) {
+	free(line);
+	return NULL;
+    }
+
+    line[len] = '\0';
+    return line;
+}
+
 int read_history(const char *filename)
 {
     FILE *fp;
-    char buf[SCREEN_INC];
+    char *line;
 
     hist_alloc();
+
     fp = fopen(filename, "r");
-    if (fp) {
-	H.Size = 0;
-	while (H.Size < el_hist_size) {
-	    if (!fgets(buf, SCREEN_INC, fp))
-		break;
+    if (!fp)
+	return EOF;
 
-	    buf[strlen(buf) - 1] = 0; /* Remove '\n' */
-	    add_history(buf);
-	}
+    /* Replace any existing scrollback; freeing avoids leaking it on reload. */
+    while (H.Size > 0)
+	free(H.Lines[--H.Size]);
 
-	return fclose(fp);
+    /* Read up to capacity; write_history() writes the same, so a full file
+     * round-trips without dropping its most recent entry (issue #78). */
+    while (H.Size < HIST_CAP && (line = read_line(fp)) != NULL) {
+	add_history(line);
+	free(line);
     }
 
-    return errno;
+    return fclose(fp);
 }
 
 int write_history(const char *filename)
 {
     FILE *fp;
+    int i = 0;
 
     hist_alloc();
+
     fp = fopen(filename, "w");
-    if (fp) {
-	int i = 0;
+    if (!fp)
+	return EOF;
 
-	while (i < H.Size)
-	    fprintf(fp, "%s\n", H.Lines[i++]);
-
-	return fclose(fp);
+    while (i < H.Size) {
+	if (fprintf(fp, "%s\n", H.Lines[i++]) < 0) {
+	    fclose(fp);
+	    return EOF;
+	}
     }
 
-    return errno;
+    return fclose(fp);
 }
 
 /*
@@ -1794,7 +1903,7 @@ char *el_find_word(void)
     while (p < &rl_line_buffer[rl_point]) {
         if (*p == '\\') {
             if (++p == &rl_line_buffer[rl_point])
-		break;
+                break;
         }
         *q++ = *p++;
     }
@@ -1834,7 +1943,7 @@ static el_status_t c_complete(void)
     el_status_t s = CSdone;
 
     if (rl_inhibit_complete)
-	return CSdispatch;
+        return CSdispatch;
 
     word = el_find_word();
     p = rl_complete(word, &unique);
@@ -1845,14 +1954,15 @@ static el_status_t c_complete(void)
         word = p;
 
         string = q = malloc(sizeof(char) * (2 * len + 1));
-	if (!string) {
-	    free(word);
-	    return CSstay;
-	}
+        if (!string) {
+            free(word);
+            return CSstay;
+        }
 
         while (*p) {
-            if ((*p < ' ' || strchr(SEPS, *p) != NULL)
-		&& (!unique || p[1] != 0)) {
+            if (!rl_complete_is_custom()
+                && (*p < ' ' || strchr(SEPS, *p) != NULL)
+                && (!unique || p[1] != 0)) {
                 *q++ = '\\';
             }
             *q++ = *p++;
@@ -1870,7 +1980,7 @@ static el_status_t c_complete(void)
         free(string);
 
         if (len > 0)
-	    return s;
+            return s;
     }
 
     return c_possible();
@@ -1882,62 +1992,22 @@ static el_status_t accept_line(void)
     return CSdone;
 }
 
-#ifdef SYSTEM_IS_WIN32
-static el_status_t end_of_input(void)
-{
-    rl_line_buffer[rl_end] = '\0';
-    return CSeof;
-}
-#endif
-
 static el_status_t transpose(void)
 {
-    int point = rl_point;
-    int left_len;
-    int right_len;
-    int left_start;
-    unsigned char tmp[8];
+    char        c;
 
-    if (rl_end < 2)
-        return CSstay;
-
-    if (point == 0)
-        return CSstay;
-
-    if (point == rl_end) {
-        right_len = utf8_prev_len(rl_line_buffer, point);
-        if (right_len <= 0)
-            right_len = 1;
-        if (right_len > point)
-            right_len = point;
-        point -= right_len;
+    if (rl_point) {
+        if (rl_point == rl_end)
+            left(CSmove);
+        c = rl_line_buffer[rl_point - 1];
+        left(CSstay);
+        rl_line_buffer[rl_point - 1] = rl_line_buffer[rl_point];
+        tty_show(rl_line_buffer[rl_point - 1]);
+        rl_line_buffer[rl_point++] = c;
+        tty_show(c);
     }
 
-    if (point <= 0 || point >= rl_end)
-        return CSstay;
-
-    left_len = utf8_prev_len(rl_line_buffer, point);
-    if (left_len <= 0)
-        left_len = 1;
-    if (left_len > point)
-        left_len = point;
-    left_start = point - left_len;
-
-    right_len = utf8_next_len(rl_line_buffer, point, rl_end);
-    if (right_len <= 0)
-        right_len = 1;
-    if (point + right_len > rl_end)
-        right_len = rl_end - point;
-
-    if (left_len + right_len > (int)sizeof(tmp))
-        return CSstay;
-
-    memcpy(tmp, &rl_line_buffer[point], right_len);
-    memcpy(tmp + right_len, &rl_line_buffer[left_start], left_len);
-    memcpy(&rl_line_buffer[left_start], tmp, left_len + right_len);
-
-    rl_point = left_start + left_len + right_len;
-    return CSmove;
+    return CSstay;
 }
 
 static el_status_t quote(void)
@@ -2014,7 +2084,7 @@ static el_status_t fd_kill_word(void)
 
     do_forward(CSstay);
     if (old_point != rl_point) {
-        i = rl_point - old_point - 1;
+        i = rl_point - old_point;
         rl_point = old_point;
         return delete_string(i);
     }
@@ -2042,36 +2112,36 @@ static int argify(char *line, char ***avp)
     i = MEM_INC;
     *avp = p = malloc(sizeof(char *) * i);
     if (!p)
-	return 0;
+        return 0;
 
-    for (c = line; isspace((unsigned char)*c); c++)
+    for (c = line; isspace((unsigned char)(*c)); c++)
         continue;
 
     if (*c == '\n' || *c == '\0')
         return 0;
 
     for (ac = 0, p[ac++] = c; *c && *c != '\n'; ) {
-        if (!isspace((unsigned char)*c)) {
-	    c++;
-	    continue;
-	}
+        if (!isspace((unsigned char)(*c))) {
+            c++;
+            continue;
+        }
 
-	*c++ = '\0';
-	if (*c && *c != '\n') {
-	    if (ac + 1 == i) {
-		arg = malloc(sizeof(char *) * (i + MEM_INC));
-		if (!arg) {
-		    p[ac] = NULL;
-		    return ac;
-		}
-		
-		memcpy(arg, p, i * sizeof(char *));
-		i += MEM_INC;
-		free(p);
-		*avp = p = arg;
-	    }
-	    p[ac++] = c;
-	}
+        *c++ = '\0';
+        if (*c && *c != '\n') {
+            if (ac + 1 == i) {
+                arg = malloc(sizeof(char *) * (i + MEM_INC));
+                if (!arg) {
+                    p[ac] = NULL;
+                    return ac;
+                }
+
+                memcpy(arg, p, i * sizeof(char *));
+                i += MEM_INC;
+                free(p);
+                *avp = p = arg;
+            }
+            p[ac++] = c;
+        }
     }
 
     *c = '\0';
@@ -2133,11 +2203,7 @@ static el_keymap_t Map[64] = {
     {   CTL('W'),       bk_kill_word    },
     {   CTL('X'),       exchange        },
     {   CTL('Y'),       yank            },
-#ifdef SYSTEM_IS_WIN32
-    {   CTL('Z'),       end_of_input    },
-#else
     {   CTL('Z'),       el_ring_bell    },
-#endif
     {   CTL('['),       meta            },
     {   CTL(']'),       move_to_char    },
     {   CTL('^'),       el_ring_bell    },
@@ -2169,13 +2235,13 @@ static size_t find_key_in_map(int key, el_keymap_t map[], size_t mapsz)
 {
     size_t i;
 
-    for (i = 0; map[i].Function && i < mapsz; i++) {
-	if (map[i].Key == key)
-	    return i;
+    for (i = 0; i < mapsz && map[i].Function; i++) {
+        if (map[i].Key == key)
+            return i;
     }
 
     if (i < mapsz)
-	return i;
+        return i;
 
     return mapsz;
 }
@@ -2187,8 +2253,8 @@ static el_status_t el_bind_key_in_map(int key, el_keymap_func_t function, el_key
     /* Must check that pos is not the next to last array position,
      * otherwise we will write out-of-bounds to terminate the list. */
     if (pos + 1 >= mapsz) {
-	errno = ENOMEM;
-	return CSeof;
+        errno = ENOMEM;
+        return CSeof;
     }
 
     /* Add at end, create new? */
@@ -2200,8 +2266,8 @@ static el_status_t el_bind_key_in_map(int key, el_keymap_func_t function, el_key
 
     /* Terminate list */
     if (creat) {
-	map[pos + 1].Key      = 0;
-	map[pos + 1].Function = NULL;
+        map[pos + 1].Key      = 0;
+        map[pos + 1].Function = NULL;
     }
 
     return CSdone;
