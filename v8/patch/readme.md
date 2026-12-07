@@ -113,3 +113,12 @@ bool OS::IsHardwareEnforcedShadowStacksEnabled() {
 ```cpp
 // return SerializedCodeSanityCheckResult::kReadOnlySnapshotChecksumMismatch;
 ```
+#### src/strings/string-hasher.cc
+```cpp
+// _mm_cvtsi128_si64 is only available on x86-64. Combine two 32-bit
+// lanes instead so the SSE2 path also builds for ia32.
+uint64_t lo = static_cast<uint32_t>(_mm_cvtsi128_si32(packed));
+uint64_t hi =
+    static_cast<uint32_t>(_mm_cvtsi128_si32(_mm_srli_si128(packed, 4)));
+return lo | (hi << 32);
+```

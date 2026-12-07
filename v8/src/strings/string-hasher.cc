@@ -25,7 +25,13 @@ struct ConvertTo8BitHashReader {
     DCHECK_LE(p[7], 0xff);
 #ifdef __SSE2__
     __m128i x = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
-    return _mm_cvtsi128_si64(_mm_packus_epi16(x, x));
+    __m128i packed = _mm_packus_epi16(x, x);
+    // _mm_cvtsi128_si64 is only available on x86-64. Combine two 32-bit
+    // lanes instead so the SSE2 path also builds for ia32.
+    uint64_t lo = static_cast<uint32_t>(_mm_cvtsi128_si32(packed));
+    uint64_t hi =
+        static_cast<uint32_t>(_mm_cvtsi128_si32(_mm_srli_si128(packed, 4)));
+    return lo | (hi << 32);
 #elif defined(__ARM_NEON__)
     uint16x8_t x;
     memcpy(&x, p, sizeof(x));
@@ -46,7 +52,9 @@ struct ConvertTo8BitHashReader {
     DCHECK_LE(p[3], 0xff);
 #ifdef __SSE2__
     __m128i x = _mm_loadu_si64(reinterpret_cast<const __m128i*>(p));
-    return _mm_cvtsi128_si64(_mm_packus_epi16(x, x));
+    // Only the low 32 bits are used, and _mm_cvtsi128_si32 is available on
+    // both x86-64 and ia32.
+    return static_cast<uint32_t>(_mm_cvtsi128_si32(_mm_packus_epi16(x, x)));
 #elif defined(__ARM_NEON__)
     uint16x4_t x;
     memcpy(&x, p, sizeof(x));
