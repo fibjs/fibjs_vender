@@ -1,78 +1,78 @@
 {
-    "version": "4.1.0",
-    "targets": [
-        {
-            "name": "linux_x64",
-            "os": "linux",
-            "configure": "linux-x86_64",
-            "cc_prefix": "x86_64-linux-gnu-"
-        },
-        {
-            "name": "linux_ia32",
-            "os": "linux",
-            "configure": "linux-x86",
-            "cc_prefix": "i686-linux-gnu-"
-        },
-        {
-            "name": "linux_arm64",
-            "os": "linux",
-            "configure": "linux-aarch64",
-            "cc_prefix": "aarch64-linux-gnu-"
-        },
-        {
-            "name": "linux_arm",
-            "os": "linux",
-            "configure": "linux-armv4",
-            "cc_prefix": "arm-linux-gnueabihf-"
-        },
-        {
-            "name": "linux_mips64",
-            "os": "linux",
-            "configure": "linux64-mips64",
-            "cc_prefix": "mips64el-linux-gnuabi64-"
-        },
-        {
-            "name": "linux_ppc64",
-            "os": "linux",
-            "configure": "linux-ppc64le",
-            "cc_prefix": "powerpc64le-linux-gnu-"
-        },
-        {
-            "name": "linux_riscv64",
-            "os": "linux",
-            "configure": "linux64-riscv64",
-            "cc_prefix": "riscv64-linux-gnu-"
-        },
-        {
-            "name": "linux_loong64",
-            "os": "linux",
-            "configure": "linux64-loongarch64",
-            "cc_prefix": "/usr/cross-tools/bin/loongarch64-unknown-linux-gnu-"
-        },
-        {
-            "name": "darwin_x64",
-            "os": "darwin",
-            "configure": "darwin64-x86_64"
-        },
-        {
-            "name": "darwin_arm64",
-            "os": "darwin",
-            "configure": "darwin64-arm64"
-        },
-        {
-            "name": "windows_x64",
-            "os": "windows",
-            "configure": "VC-WIN64A"
-        },
-        {
-            "name": "windows_ia32",
-            "os": "windows",
-            "configure": "VC-WIN32"
-        },
-        {
-            "name": "windows_arm64",
-            "os": "windows",
-            "configure": "VC-WIN64-ARM"
-        }
-    ]
+  "version": "4.1.1",
+  "targets": [
+    {
+      "name": "linux_x64",
+      "os": "linux",
+      "configure": "linux-x86_64",
+      "cc_prefix": "x86_64-linux-gnu-"
+    },
+    {
+      "name": "linux_ia32",
+      "os": "linux",
+      "configure": "linux-x86",
+      "cc_prefix": "i686-linux-gnu-"
+    },
+    {
+      "name": "linux_arm64",
+      "os": "linux",
+      "configure": "linux-aarch64",
+      "cc_prefix": "aarch64-linux-gnu-"
+    },
+    {
+      "name": "linux_arm",
+      "os": "linux",
+      "configure": "linux-armv4",
+      "cc_prefix": "arm-linux-gnueabihf-"
+    },
+    {
+      "name": "linux_mips64",
+      "os": "linux",
+      "configure": "linux64-mips64",
+      "cc_prefix": "mips64el-linux-gnuabi64-"
+    },
+    {
+      "name": "linux_ppc64",
+      "os": "linux",
+      "configure": "linux-ppc64le",
+      "cc_prefix": "powerpc64le-linux-gnu-"
+    },
+    {
+      "name": "linux_riscv64",
+      "os": "linux",
+      "configure": "linux64-riscv64",
+      "cc_prefix": "riscv64-linux-gnu-"
+    },
+    {
+      "name": "linux_loong64",
+      "os": "linux",
+      "configure": "linux64-loongarch64",
+      "cc_prefix": "/usr/cross-tools/bin/loongarch64-unknown-linux-gnu-"
+    },
+    {
+      "name": "darwin_x64",
+      "os": "darwin",
+      "configure": "darwin64-x86_64"
+    },
+    {
+      "name": "darwin_arm64",
+      "os": "darwin",
+      "configure": "darwin64-arm64"
+    },
+    {
+      "name": "windows_x64",
+      "os": "windows",
+      "configure": "VC-WIN64A"
+    },
+    {
+      "name": "windows_ia32",
+      "os": "windows",
+      "configure": "VC-WIN32"
+    },
+    {
+      "name": "windows_arm64",
+      "os": "windows",
+      "configure": "VC-WIN64-ARM"
+    }
+  ]
 }
