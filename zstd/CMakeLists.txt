@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.10)
 get_filename_component(lib_name ${CMAKE_CURRENT_SOURCE_DIR} NAME)
 project(${lib_name})
 
-# zstd 1.5.7, static library (lib/common + lib/compress + lib/decompress).
+# zstd 1.6.0, static library (lib/common + lib/compress + lib/decompress).
 #
 # Only the library sources are vendored: programs/, tests/, contrib/,
 # zlibWrapper/, dictBuilder/ and legacy/ are not, so `libzstd.a` carries the
@@ -12,7 +12,7 @@ project(${lib_name})
 # source list comes from option_src.cmake's glob like every other vender
 # library.
 #
-# Upstream provenance: https://github.com/facebook/zstd tag v1.5.7, files
+# Upstream provenance: https://github.com/facebook/zstd tag v1.6.0, files
 # lib/{zstd.h,zdict.h,zstd_errors.h} and lib/{common,compress,decompress}/*.
 
 # zstd's own sources include each other and the public headers through paths
