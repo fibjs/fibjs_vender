@@ -128,6 +128,26 @@ the binary.
 History: added during the glibc 2.15 baseline work after the Ubuntu 12.04 CI
 run failed `test/child_process` with `EINVAL: invalid argument, spawn /bin/sh`.
 
+## 7. Ignore fsevents for the watched directory itself
+
+File: `src/unix/fsevents.c`, `uv__fsevents_event_cb()`
+
+libuv 1.44 dropped root-directory events before turning an fsevents path into
+a `uv_fs_event_cb` filename:
+
+```c
+/* Ignore events with path equal to directory itself */
+if (len <= 1 && (flags & kFSEventStreamEventFlagItemIsDir))
+  continue;
+```
+
+Upstream 1.53 no longer has that filter, so a recursive `fs.watch()` reports
+the watch root right after `uv_fs_event_start()` as a `rename` event whose
+filename is the root's basename. fibjs's `test/fs/fswatch_test.js` (and the
+Node-era behavior) expects no event for the root itself; keep the filter.
+
+History: the filter was upstream in 1.44.2; removed by the v1.53.0 sources.
+
 ## Obsolete patches
 
 - `TARGET_OS_IPHONE` in `src/unix/fsevents.c`: the local 2025 change removed
@@ -142,8 +162,8 @@ run failed `test/child_process` with `EINVAL: invalid argument, spawn /bin/sh`.
 
 1. Replace `include/`, `src/`, and `LICENSE` with the new release.
 2. Re-apply patch 1 (`UV_EXTERN`), patch 2 (`accept4` aliases), patch 3
-   (Android posix_spawn guard), patch 5 (RISC-V pause encoding), and patch 6
-   (`posix_spawn` EINVAL fallback).
+   (Android posix_spawn guard), patch 5 (RISC-V pause encoding), patch 6
+   (`posix_spawn` EINVAL fallback), and patch 7 (fsevents root filter).
 3. Update `CMakeLists.txt` source lists against upstream. Keep C11, hidden
    visibility, `_WIN32_WINNT=0x0A00`, `__QEMU__`, and the platform groups.
 4. Verify:
