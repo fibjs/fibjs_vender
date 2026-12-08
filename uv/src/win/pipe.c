@@ -2404,15 +2404,13 @@ void uv__process_pipe_write_req(uv_loop_t* loop, uv_pipe_t* handle,
   err = GET_REQ_ERROR(req);
 
   /* For non-overlapped pipes, if this request was the active write
-   * (dispatched to the thread pool), clear the active slot and dispatch the
-   * next queued write.  Queue-cancelled writes (removed by
-   * uv__pipe_write_cancel or flush) were never dispatched, so they must not
-   * trigger another dispatch. */
+   * (dispatched to the thread pool), clear the active slot.  Queue-cancelled
+   * writes (removed by uv__pipe_write_cancel or flush) were never dispatched,
+   * so they must not trigger another dispatch.  The dispatch of the next
+   * queued write happens after the callback, see below. */
   if (handle->flags & UV_HANDLE_NON_OVERLAPPED_PIPE) {
-    if (req == handle->pipe.conn.non_overlapped_write_active) {
+    if (req == handle->pipe.conn.non_overlapped_write_active)
       handle->pipe.conn.non_overlapped_write_active = NULL;
-      uv__queue_non_overlapped_write(handle);
-    }
   }
 
   /* If this was a coalesced write, free the heap-allocated merged data
@@ -2429,6 +2427,23 @@ void uv__process_pipe_write_req(uv_loop_t* loop, uv_pipe_t* handle,
   }
 
   handle->stream.conn.write_reqs_pending--;
+
+  /* fibjs: dispatch the next queued non-overlapped write here, i.e. after the
+   * completion callback and after write_reqs_pending was decremented.
+   *
+   * Upstream 1.53 dispatches before req->cb, but uv__pipe_write_data() only
+   * starts a worker when write_reqs_pending is zero, and it is still non-zero
+   * while the callback runs.  A write issued re-entrantly from the callback
+   * (libuv users such as fibjs queue their next uv_write from the previous
+   * write callback) was therefore parked in non_overlapped_writes_tail with
+   * no completion and no dispatcher: the pipe went silent forever.  1.44.2
+   * dispatched after the decrement and keyed on the queue being non-empty,
+   * which is what this restores. */
+  if (!(handle->flags & UV_HANDLE_CLOSING) &&
+      (handle->flags & UV_HANDLE_NON_OVERLAPPED_PIPE) &&
+      handle->pipe.conn.non_overlapped_write_active == NULL &&
+      handle->pipe.conn.non_overlapped_writes_tail != NULL)
+    uv__queue_non_overlapped_write(handle);
 
   if (handle->stream.conn.write_reqs_pending == 0 &&
       uv__is_stream_shutting(handle))

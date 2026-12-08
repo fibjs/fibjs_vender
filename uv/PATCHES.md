@@ -148,6 +148,45 @@ Node-era behavior) expects no event for the root itself; keep the filter.
 
 History: the filter was upstream in 1.44.2; removed by the v1.53.0 sources.
 
+## 8. Dispatch non-overlapped pipe writes after the write callback
+
+File: `src/win/pipe.c`, `uv__process_pipe_write_req()`
+
+On Windows, a stdio pipe (a child process's stdin/stdout/stderr, or any pipe
+opened on a handle without `FILE_FLAG_OVERLAPPED`) is served by
+`UV_HANDLE_NON_OVERLAPPED_PIPE`: `uv__pipe_write_data()` appends the request to
+`non_overlapped_writes_tail` and only starts a thread pool worker when
+`write_reqs_pending == 0`.
+
+Upstream 1.53 dispatches the next queued write *before* `req->cb`, but
+decrements `write_reqs_pending` *after* the callback.  While the callback runs
+the counter is non-zero, so a write issued re-entrantly from inside the write
+callback is queued and never dispatched, and no completion is pending that
+could dispatch it later: the pipe stops working permanently.  fibjs queues its
+next `uv_write` from the previous write callback (see `AsyncWrite::on_write()`
+in `fibjs/include/UVStream.h`), so on Windows every child stdio pipe stalls
+right after the first write whose successor is issued in the same tick.
+
+libuv 1.44.2 had the dispatch after the decrement, keyed on the queue being
+non-empty:
+
+```c
+  handle->stream.conn.write_reqs_pending--;
+  if (handle->flags & UV_HANDLE_NON_OVERLAPPED_PIPE &&
+      handle->pipe.conn.non_overlapped_writes_tail) {
+    uv__queue_non_overlapped_write(handle);
+  }
+```
+
+Local shape: clear `non_overlapped_write_active` before the callback, then
+dispatch after `write_reqs_pending--`, guarded by the queue being non-empty,
+no active write, and the handle not closing.
+
+History: regression introduced by the v1.53.0 sources.  Symptom: on Windows,
+`fibjs test/child_process` hangs after `SubProcess::stderr/stdout exist`, and
+a child that writes through a pipe stops at the first `console.print()`;
+`fibjs temp/win-pipe-probe2.js mixed` reproduces it in isolation.
+
 ## Obsolete patches
 
 - `TARGET_OS_IPHONE` in `src/unix/fsevents.c`: the local 2025 change removed
@@ -163,7 +202,8 @@ History: the filter was upstream in 1.44.2; removed by the v1.53.0 sources.
 1. Replace `include/`, `src/`, and `LICENSE` with the new release.
 2. Re-apply patch 1 (`UV_EXTERN`), patch 2 (`accept4` aliases), patch 3
    (Android posix_spawn guard), patch 5 (RISC-V pause encoding), patch 6
-   (`posix_spawn` EINVAL fallback), and patch 7 (fsevents root filter).
+   (`posix_spawn` EINVAL fallback), patch 7 (fsevents root filter), and patch 8
+   (dispatch non-overlapped pipe writes after the callback).
 3. Update `CMakeLists.txt` source lists against upstream. Keep C11, hidden
    visibility, `_WIN32_WINNT=0x0A00`, `__QEMU__`, and the platform groups.
 4. Verify:
@@ -172,5 +212,7 @@ History: the filter was upstream in 1.44.2; removed by the v1.53.0 sources.
    - `grep -n "!defined(__ANDROID__)" src/unix/process.c` finds the guard.
    - `grep -n "UV_EINVAL" src/unix/process.c` finds the old-glibc fallback.
    - `grep -n "0x0100000f" src/uv-common.c` finds the RISC-V encoding.
+   - `grep -n "Dispatch the next queued non-overlapped" src/win/pipe.c` finds
+     patch 8 (the dispatch must sit after `req->cb`).
    - Build release and debug; build Android at API 25 and run
      `fibjs test/net`, `fibjs test/fs`, and `fibjs test/process`.
