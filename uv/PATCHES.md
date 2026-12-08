@@ -106,6 +106,28 @@ This keeps the intended `fence w, 0` / `pause` hint on RISC-V 64 without
 requiring a newer assembler. Do not replace it with an empty compiler barrier;
 the spin loop relies on the hint.
 
+## 6. Fall back to fork/execve when `posix_spawn()` rejects `POSIX_SPAWN_SETSID`
+
+File: `src/unix/process.c`, `uv__spawn_and_init_child()`
+
+libuv decides at compile time that `POSIX_SPAWN_SETSID` is usable whenever the
+build headers define it, but the flag was only added in glibc 2.26. A binary
+built against a newer glibc can run on an older one: fibjs releases target
+glibc 2.15, and the flag is present in the Ubuntu 20.04 build headers (glibc
+2.31). At run time glibc 2.15 rejects the unknown flag with `EINVAL`, which
+broke every detached spawn - including the `fibjs <package-script>` command
+runner, whose shell wrapper is spawned with `detached: true`.
+
+`uv__spawn_and_init_child()` now treats `UV_EINVAL` like `UV_ENOSYS` and falls
+back to the fork/execve implementation. Newer glibcs keep the faster
+`posix_spawn()` path; old glibcs are correct instead of failing. Do not narrow
+this to `POSIX_SPAWN_SETSID` alone without a runtime libc-version probe: the
+compile-time constant describes the headers, not the libc that actually loads
+the binary.
+
+History: added during the glibc 2.15 baseline work after the Ubuntu 12.04 CI
+run failed `test/child_process` with `EINVAL: invalid argument, spawn /bin/sh`.
+
 ## Obsolete patches
 
 - `TARGET_OS_IPHONE` in `src/unix/fsevents.c`: the local 2025 change removed
@@ -120,13 +142,15 @@ the spin loop relies on the hint.
 
 1. Replace `include/`, `src/`, and `LICENSE` with the new release.
 2. Re-apply patch 1 (`UV_EXTERN`), patch 2 (`accept4` aliases), patch 3
-   (Android posix_spawn guard), and patch 5 (RISC-V pause encoding).
+   (Android posix_spawn guard), patch 5 (RISC-V pause encoding), and patch 6
+   (`posix_spawn` EINVAL fallback).
 3. Update `CMakeLists.txt` source lists against upstream. Keep C11, hidden
    visibility, `_WIN32_WINNT=0x0A00`, `__QEMU__`, and the platform groups.
 4. Verify:
    - `grep -n "define uv__accept4" src/unix/core.c` prints only commented lines.
    - `grep -n 'visibility("default")' include/uv.h`
    - `grep -n "!defined(__ANDROID__)" src/unix/process.c` finds the guard.
+   - `grep -n "UV_EINVAL" src/unix/process.c` finds the old-glibc fallback.
    - `grep -n "0x0100000f" src/uv-common.c` finds the RISC-V encoding.
    - Build release and debug; build Android at API 25 and run
      `fibjs test/net`, `fibjs test/fs`, and `fibjs test/process`.

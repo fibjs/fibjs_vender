@@ -965,14 +965,19 @@ static int uv__spawn_and_init_child(
   /* Calling posix_spawn is considerably faster, if it supports the given
    * options. The posix_spawn flow will return UV_ENOSYS if any of the
    * posix_spawn_x_np non-standard functions is both _needed_ and _undefined_.
-   * In those cases, default back to the fork/execve strategy. For all other
-   * errors, just fail. */
+   * In those cases, default back to the fork/execve strategy.
+   *
+   * POSIX_SPAWN_SETSID is also a problem for binaries compiled against a new
+   * glibc but run with an old one: the constant is baked into the binary at
+   * compile time, while the glibc that implements posix_spawn at run time may
+   * reject the unknown flag with EINVAL (observed with a glibc 2.31 build on
+   * glibc 2.15). Treat EINVAL like ENOSYS so the fork/execve path can run. */
   err = uv__spawn_and_init_child_posix_spawn(loop,
                                              options,
                                              stdio_count,
                                              pipes,
                                              pid);
-  if (err != UV_ENOSYS)
+  if (err != UV_ENOSYS && err != UV_EINVAL)
     return err;
 #endif
 
