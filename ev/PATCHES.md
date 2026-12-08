@@ -43,6 +43,30 @@ epoll_epoll_create (void)
 History: commit `edee7ab9b` ("avoid epoll_create1 to lower version
 requirements").
 
+## 3. Keep kqueue in the recommended backends
+
+File: `src/ev.c`, `ev_recommended_backends()`
+
+Upstream removes `EVBACKEND_KQUEUE` from the recommended set everywhere, and
+additionally removes `EVBACKEND_KQUEUE`/`EVBACKEND_POLL` on Apple, so
+`ev_default_loop(0)` (fibjs uses `EV_DEFAULT`) falls back to select. The
+vendored tree has kept kqueue in the recommended set since the initial import;
+`net.backend()` reports the loop backend and the net/fs.watch suites expect
+`KQueue` on macOS. Keep these three mask lines commented out:
+
+```c
+#ifndef __NetBSD__
+// flags &= ~EVBACKEND_KQUEUE;
+#endif
+#ifdef __APPLE__
+// flags &= ~EVBACKEND_KQUEUE;
+// flags &= ~EVBACKEND_POLL;
+#endif
+```
+
+History: predates this file (initial import `65c06bf05`); silently lost in the
+v4.33 refresh (`7b54e6614`) and restored on 2026-12-08.
+
 ## Notes
 
 - The 2015 macOS 10.11 `ecb_noreturn` workaround (commit `da938d614`) is no
@@ -57,6 +81,10 @@ requirements").
 1. Replace the sources with the new libev release.
 2. Keep `-DEV_CHILD_ENABLE=0` in `CMakeLists.txt`.
 3. Re-apply `epoll_epoll_create()` if upstream reintroduces `epoll_create1`.
-4. Verify:
+4. Keep the three kqueue mask lines in `ev_recommended_backends()` commented
+   out (see patch 3).
+5. Verify:
    - `grep -R epoll_create1 src` prints nothing.
+   - `bin/<dist>/fibjs -e 'console.log(require("net").backend())'` prints
+     `KQueue` on macOS.
    - Build fibjs and run `fibjs test/process` and `fibjs test/child_process`.
