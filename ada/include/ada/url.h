@@ -206,7 +206,7 @@ struct url : url_base {
    * @return A string_view pointing to the path.
    * @see https://url.spec.whatwg.org/#dom-url-pathname
    */
-  [[nodiscard]] constexpr std::string_view get_pathname() const noexcept;
+  [[nodiscard]] ADA_CONSTEXPR_STRING std::string_view get_pathname() const noexcept;
 
   /**
    * Returns the byte length of the pathname without creating a string.
@@ -475,8 +475,8 @@ struct url : url_base {
   template <bool has_state_override = false>
   [[nodiscard]] ada_really_inline bool parse_scheme(std::string_view input);
 
-  constexpr void clear_pathname() override;
-  constexpr void clear_search() override;
+  ADA_CONSTEXPR_STRING void clear_pathname() override;
+  ADA_CONSTEXPR_STRING void clear_search() override;
   constexpr void set_protocol_as_file();
 
   /**
@@ -502,13 +502,13 @@ struct url : url_base {
    * Take the scheme from another URL. The scheme string is moved from the
    * provided url.
    */
-  constexpr void copy_scheme(ada::url&& u);
+  ADA_CONSTEXPR_STRING void copy_scheme(ada::url&& u);
 
   /**
    * Take the scheme from another URL. The scheme string is copied from the
    * provided url.
    */
-  constexpr void copy_scheme(const ada::url& u);
+  ADA_CONSTEXPR_STRING void copy_scheme(const ada::url& u);
 
 };  // struct url
 

@@ -48,7 +48,7 @@ inline std::ostream& operator<<(std::ostream& out, const ada::url& u) {
   return path.size();
 }
 
-[[nodiscard]] constexpr std::string_view url::get_pathname() const noexcept {
+[[nodiscard]] ADA_CONSTEXPR_STRING std::string_view url::get_pathname() const noexcept {
   return path;
 }
 
@@ -161,9 +161,9 @@ inline void url::update_base_port(std::optional<uint16_t> input) {
   port = input;
 }
 
-constexpr void url::clear_pathname() { path.clear(); }
+ADA_CONSTEXPR_STRING void url::clear_pathname() { path.clear(); }
 
-constexpr void url::clear_search() { query = std::nullopt; }
+ADA_CONSTEXPR_STRING void url::clear_search() { query = std::nullopt; }
 
 [[nodiscard]] constexpr bool url::has_hash() const noexcept {
   return hash.has_value();
@@ -183,12 +183,12 @@ inline void url::set_scheme(std::string&& new_scheme) noexcept {
   }
 }
 
-constexpr void url::copy_scheme(ada::url&& u) {
+ADA_CONSTEXPR_STRING void url::copy_scheme(ada::url&& u) {
   non_special_scheme = u.non_special_scheme;
   type = u.type;
 }
 
-constexpr void url::copy_scheme(const ada::url& u) {
+ADA_CONSTEXPR_STRING void url::copy_scheme(const ada::url& u) {
   non_special_scheme = u.non_special_scheme;
   type = u.type;
 }

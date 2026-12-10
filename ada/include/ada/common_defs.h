@@ -13,6 +13,21 @@
 // detect C++20 features
 #include <version>
 
+// std::string is not fully constexpr before libstdc++ 12: the feature is only
+// 201811L there, and a constexpr function whose body calls a non-constexpr
+// std::string member (operator string_view, clear, size, reserve, empty, ...)
+// is rejected outright.  The URL accessors that touch std::string degrade to
+// plain inline functions on such toolchains; the arm64 Alpine build uses a
+// GCC 11 musl cross compiler for example.  The fallback must stay `inline`:
+// constexpr implies inline, and these definitions live in a header shared by
+// several translation units.
+#if defined(__cpp_lib_constexpr_string) && \
+    __cpp_lib_constexpr_string >= 201907L
+#define ADA_CONSTEXPR_STRING constexpr
+#else
+#define ADA_CONSTEXPR_STRING inline
+#endif
+
 #ifdef _MSC_VER
 #define ADA_VISUAL_STUDIO 1
 /**

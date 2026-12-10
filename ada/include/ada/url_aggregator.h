@@ -103,14 +103,14 @@ struct url_aggregator : url_base {
    * @return A string_view into the internal buffer.
    * @see https://url.spec.whatwg.org/#dom-url-href
    */
-  [[nodiscard]] constexpr std::string_view get_href() const noexcept
+  [[nodiscard]] ADA_CONSTEXPR_STRING std::string_view get_href() const noexcept
       ada_lifetime_bound;
 
   /**
    * Returns the byte length of the serialized URL without allocating a string.
    * @return Size of the href in bytes.
    */
-  [[nodiscard]] constexpr size_t get_href_size() const noexcept;
+  [[nodiscard]] ADA_CONSTEXPR_STRING size_t get_href_size() const noexcept;
 
   /**
    * Returns the URL's username component.
@@ -173,7 +173,7 @@ struct url_aggregator : url_base {
    * @return A string_view of the pathname.
    * @see https://url.spec.whatwg.org/#dom-url-pathname
    */
-  [[nodiscard]] constexpr std::string_view get_pathname() const
+  [[nodiscard]] ADA_CONSTEXPR_STRING std::string_view get_pathname() const
       ada_lifetime_bound;
 
   /**
@@ -365,7 +365,7 @@ struct url_aggregator : url_base {
    * To optimize performance, you may indicate how much memory to allocate
    * within this instance.
    */
-  constexpr void reserve(uint32_t capacity);
+  ADA_CONSTEXPR_STRING void reserve(uint32_t capacity);
 
   ada_really_inline size_t parse_port(std::string_view view,
                                       bool check_trailing_content) override;
@@ -435,7 +435,7 @@ struct url_aggregator : url_base {
   [[nodiscard]] inline uint32_t retrieve_base_port() const;
   constexpr void clear_hostname();
   constexpr void clear_password();
-  constexpr void clear_pathname() override;
+  ADA_CONSTEXPR_STRING void clear_pathname() override;
   [[nodiscard]] constexpr bool has_dash_dot() const noexcept;
   void delete_dash_dot();
   inline void consume_prepared_path(std::string_view input);
@@ -445,7 +445,7 @@ struct url_aggregator : url_base {
   ada_really_inline uint32_t replace_and_resize(uint32_t start, uint32_t end,
                                                 std::string_view input);
   [[nodiscard]] constexpr bool has_authority() const noexcept;
-  constexpr void set_protocol_as_file();
+  ADA_CONSTEXPR_STRING void set_protocol_as_file();
   inline void set_scheme(std::string_view new_scheme);
   /**
    * Fast function to set the scheme from a view with a colon in the

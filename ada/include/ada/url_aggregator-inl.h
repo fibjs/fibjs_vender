@@ -638,7 +638,7 @@ inline void url_aggregator::clear_hash() {
   ADA_ASSERT_TRUE(validate());
 }
 
-constexpr void url_aggregator::clear_pathname() {
+ADA_CONSTEXPR_STRING void url_aggregator::clear_pathname() {
   ada_log("url_aggregator::clear_pathname");
   ADA_ASSERT_TRUE(validate());
   uint32_t ending_index = uint32_t(buffer.size());
@@ -772,7 +772,7 @@ inline void ada::url_aggregator::add_authority_slashes_if_needed() {
   ADA_ASSERT_TRUE(validate());
 }
 
-constexpr void ada::url_aggregator::reserve(uint32_t capacity) {
+ADA_CONSTEXPR_STRING void ada::url_aggregator::reserve(uint32_t capacity) {
   buffer.reserve(capacity);
 }
 
@@ -849,13 +849,13 @@ constexpr bool url_aggregator::has_port() const noexcept {
          buffer[components.host_end + 1] == '.';
 }
 
-[[nodiscard]] constexpr std::string_view url_aggregator::get_href()
+[[nodiscard]] ADA_CONSTEXPR_STRING std::string_view url_aggregator::get_href()
     const noexcept ada_lifetime_bound {
   ada_log("url_aggregator::get_href");
   return buffer;
 }
 
-[[nodiscard]] constexpr size_t url_aggregator::get_href_size() const noexcept {
+[[nodiscard]] ADA_CONSTEXPR_STRING size_t url_aggregator::get_href_size() const noexcept {
   return buffer.size();
 }
 
@@ -898,7 +898,7 @@ url_aggregator::parse_port(std::string_view view, bool check_trailing_content) {
   return consumed;
 }
 
-constexpr void url_aggregator::set_protocol_as_file() {
+ADA_CONSTEXPR_STRING void url_aggregator::set_protocol_as_file() {
   ada_log("url_aggregator::set_protocol_as_file ");
   ADA_ASSERT_TRUE(validate());
   type = ada::scheme::type::FILE;
@@ -1098,7 +1098,7 @@ constexpr void url_aggregator::set_protocol_as_file() {
   return true;
 }
 
-[[nodiscard]] constexpr std::string_view url_aggregator::get_pathname() const
+[[nodiscard]] ADA_CONSTEXPR_STRING std::string_view url_aggregator::get_pathname() const
     ada_lifetime_bound {
   ada_log("url_aggregator::get_pathname pathname_start = ",
           components.pathname_start, " buffer.size() = ", buffer.size(),
