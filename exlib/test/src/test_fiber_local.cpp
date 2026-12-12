@@ -280,6 +280,11 @@ static exlib::Thread_base* start_fiber(exlib::fiber_func func, void* data)
 
 TEST(exlib_fiber_local, basics)
 {
+    // g_value is process wide and three tests in this file write it, so gtest's
+    // order (--gtest_shuffle) decides what this unit's slot holds at entry.
+    // Start from a known value; "a fresh unit reads zero" is covered on a real
+    // new unit by value_follows_the_unit.
+    g_value = 0;
     EXPECT_EQ(g_value.get(), 0);
     g_value = 5;
     EXPECT_EQ(g_value.get(), 5);
@@ -581,6 +586,10 @@ TEST(exlib_fiber_local, tls_slot_api)
     EXPECT_EQ(probe.first, (void*)0x11);
     EXPECT_EQ(probe.second, (void*)0x22);
 
+    // Freeing does not reach the per-unit slot arrays, so put the values back
+    // before handing the indices over: the next owner is cleared in tlsAlloc
+    // for its own unit only (see recycled_slot_starts_from_zero).
+    exlib::tlsPut(a, nullptr);
     exlib::tlsFree(a);
     exlib::tlsFree(b);
     exlib::tlsFree(m);
@@ -588,6 +597,26 @@ TEST(exlib_fiber_local, tls_slot_api)
     // Out of range indices are ignored instead of corrupting the slot table.
     exlib::tlsFree(-1);
     exlib::tlsFree(TLS_SIZE);
+}
+
+// A freed index is handed out again, and the new owner has to start from zero in
+// the unit that allocates it: the free/alloc bookkeeping is a process-wide table
+// that cannot reach the per-unit slot arrays, so a recycled index would
+// otherwise carry the previous owner's value.
+TEST(exlib_fiber_local, recycled_slot_starts_from_zero)
+{
+    int idx = exlib::tlsAlloc();
+    EXPECT_GE(idx, 0);
+
+    exlib::tlsPut(idx, (void*)0x5678);
+    EXPECT_EQ(exlib::tlsGet(idx), (void*)0x5678);
+    exlib::tlsFree(idx);
+
+    int again = exlib::tlsAlloc();
+    EXPECT_EQ(again, idx);
+    EXPECT_EQ(exlib::tlsGet(again), (void*)NULL);
+
+    exlib::tlsFree(again);
 }
 
 // Every fiber_local consumes a slot for the life of the process, so exhaustion
