@@ -38,6 +38,7 @@
 #include "src/heap/minor-mark-sweep.h"
 #include "src/heap/mutable-page-metadata.h"
 #include "src/heap/object-lock.h"
+#include "src/heap/pending-allocations.h"
 #include "src/heap/pretenuring-handler.h"
 #include "src/heap/weak-object-worklists.h"
 #include "src/heap/young-generation-marking-visitor.h"
@@ -375,9 +376,9 @@ void ConcurrentMarking::RunMajor(JobDelegate* delegate,
                                 task_id);
   }
   bool another_ephemeron_iteration = false;
-  MainAllocator* const new_space_allocator =
-      heap_->use_new_space() ? heap_->allocator()->new_space_allocator()
-                             : nullptr;
+  YoungPendingAllocations* const young_pending_allocations =
+      heap_->young_pending_allocations();
+  YoungPendingAllocations::Snapshot young_pending_snapshot;
 
   {
     TimedScope scope(&time_ms);
@@ -407,23 +408,17 @@ void ConcurrentMarking::RunMajor(JobDelegate* delegate,
         DCHECK_EQ(HeapUtils::GetOwnerHeap(object), heap_);
         objects_processed++;
 
-        Address new_space_top = kNullAddress;
-        Address new_space_limit = kNullAddress;
         Address new_large_object = kNullAddress;
-
-        if (new_space_allocator) {
-          std::tie(new_space_top, new_space_limit) =
-              new_space_allocator->GetOriginalTopAndLimit();
-        }
-
         if (heap_->new_lo_space()) {
           new_large_object = heap_->new_lo_space()->pending_object();
         }
 
+        young_pending_allocations->UpdateSnapshotIfOutdated(
+            &young_pending_snapshot);
+
         Address addr = object.address();
 
-        if ((new_space_top <= addr && addr < new_space_limit) ||
-            addr == new_large_object) {
+        if (young_pending_snapshot.Contains(addr) || addr == new_large_object) {
           local_marking_worklists.PushOnHold(object);
         } else {
           Tagged<Map> map = object->map(cage_base, kAcquireLoad);
@@ -495,24 +490,6 @@ class ConcurrentMarking::MinorMarkingState {
   std::atomic<int> active_markers_{0};
 };
 
-namespace {
-
-V8_INLINE bool IsYoungObjectInLab(MainAllocator* new_space_allocator,
-                                  NewLargeObjectSpace* new_lo_space,
-                                  Tagged<HeapObject> heap_object) {
-  // The order of the two loads is important.
-  auto [new_space_top, new_space_limit] =
-      new_space_allocator->GetOriginalTopAndLimit();
-  Address new_large_object = new_lo_space->pending_object();
-
-  Address addr = heap_object.address();
-
-  return (new_space_top <= addr && addr < new_space_limit) ||
-         addr == new_large_object;
-}
-
-}  // namespace
-
 template <YoungGenerationMarkingVisitationMode marking_mode>
 V8_INLINE size_t ConcurrentMarking::RunMinorImpl(JobDelegate* delegate,
                                                  TaskState* task_state) {
@@ -528,8 +505,9 @@ V8_INLINE size_t ConcurrentMarking::RunMinorImpl(JobDelegate* delegate,
   auto& marking_worklists_local = visitor.marking_worklists_local();
   Isolate* isolate = heap_->isolate();
   minor_marking_state_->MarkerStarted();
-  MainAllocator* const new_space_allocator =
-      heap_->allocator()->new_space_allocator();
+  YoungPendingAllocations* const young_pending_allocations =
+      heap_->young_pending_allocations();
+  YoungPendingAllocations::Snapshot young_pending_snapshot;
   NewLargeObjectSpace* const new_lo_space = heap_->new_lo_space();
 
   do {
@@ -541,7 +519,10 @@ V8_INLINE size_t ConcurrentMarking::RunMinorImpl(JobDelegate* delegate,
                    GCTracer::Scope::MINOR_MS_BACKGROUND_MARKING_CLOSURE,
                    ThreadKind::kBackground);
     while (marking_worklists_local.Pop(&heap_object)) {
-      if (IsYoungObjectInLab(new_space_allocator, new_lo_space, heap_object)) {
+      young_pending_allocations->UpdateSnapshotIfOutdated(
+          &young_pending_snapshot);
+      if (young_pending_snapshot.Contains(heap_object.address()) ||
+          heap_object.address() == new_lo_space->pending_object()) {
         visitor.marking_worklists_local().PushOnHold(heap_object);
       } else {
         Tagged<Map> map = heap_object->map(isolate);

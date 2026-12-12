@@ -1058,6 +1058,7 @@ set(src_list
 	${PROJECT_SOURCE_DIR}/src/heap/page-metadata.cc
 	${PROJECT_SOURCE_DIR}/src/heap/page-pool.cc
 	${PROJECT_SOURCE_DIR}/src/heap/paged-spaces.cc
+	${PROJECT_SOURCE_DIR}/src/heap/pending-allocations.cc
 	${PROJECT_SOURCE_DIR}/src/heap/pretenuring-handler.cc
 	${PROJECT_SOURCE_DIR}/src/heap/read-only-heap.cc
 	${PROJECT_SOURCE_DIR}/src/heap/read-only-promotion.cc
