@@ -62,7 +62,13 @@ bool CondVar::wait(Locker& mtxExternal, int32_t ms)
         m_semBlockLock.post();
     }
 
-    mtxExternal.lock();
+    // abort_waiters() wakes the waiters so they can unwind, not so they can
+    // keep using the condition: the external lock may be held by a fiber that
+    // will never unlock it again, and one lock acquisition here can deadlock a
+    // teardown. The waiter returns with the mutex NOT held, which is the one
+    // place where the wait() contract is intentionally broken.
+    if (!m_abortReacquire.load(std::memory_order_acquire))
+        mtxExternal.lock();
 
     return result;
 }

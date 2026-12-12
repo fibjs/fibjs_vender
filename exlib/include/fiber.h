@@ -363,6 +363,18 @@ public:
     bool wait(Locker& mtxExternal, int32_t ms = -1);
     void notify(bool bAll);
 
+    // Teardown form of notify(true): wake every waiter and make it return
+    // WITHOUT re-acquiring the external lock. The caller is tearing the isolate
+    // down and the current owner of that lock may itself never run unlock()
+    // again (its fiber is being terminated), so a re-acquiring waiter would
+    // park forever. One-shot by contract: after it is called the condition is
+    // no longer usable and the waiters return with the mutex not held.
+    void abort_waiters()
+    {
+        m_abortReacquire.store(true, std::memory_order_release);
+        notify(true);
+    }
+
     void notify_one()
     {
         notify(false);
@@ -397,6 +409,9 @@ private:
     std::atomic<int32_t> m_nWaitersGone { 0 };
     std::atomic<int32_t> m_nWaitersBlocked { 0 };
     std::atomic<int32_t> m_nWaitersToUnblock { 0 };
+    // abort_waiters() one-shot: waiters woken after it must not re-acquire the
+    // external lock (see the declaration).
+    std::atomic<bool> m_abortReacquire { false };
 };
 
 template <class T>

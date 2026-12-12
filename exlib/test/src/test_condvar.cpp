@@ -773,3 +773,64 @@ TEST(exlib_condvar, idle_notify_burst_leaves_no_signal)
     EXPECT_EQ(owned.value(), 1);
     EXPECT_EQ(state.cv.count(), 0);
 }
+
+namespace {
+
+// abort_waiters() hands the waiter back without the external lock, so this
+// waiter must not unlock (it never acquired it on the way out).
+void aborted_waiter(void* p)
+{
+    CvWaiter* waiter = (CvWaiter*)p;
+
+    waiter->lock->lock();
+    bool ret = waiter->cv->wait(*waiter->lock, waiter->timeout);
+
+    if (waiter->lock->owned())
+        waiter->owned->inc();
+
+    if (ret)
+        waiter->signaled->inc();
+    else
+        waiter->timedout->inc();
+
+    waiter->done->inc();
+}
+
+} // namespace
+
+// A teardown wakes condition waiters even when the external lock is owned by a
+// fiber that will never unlock it again (it is being terminated). The re-acquire
+// is skipped: the waiter must come back with owned() false and the mutex still
+// held by the other owner, instead of parking forever.
+TEST(exlib_condvar, abort_waiters_skips_the_reacquire)
+{
+    CvState state;
+    exlib::atomic done;
+    exlib::atomic signaled;
+    exlib::atomic timedout;
+    exlib::atomic owned;
+
+    reset_waiter(&s_waiters[0], &state, -1);
+    s_waiters[0].done = &done;
+    s_waiters[0].signaled = &signaled;
+    s_waiters[0].timedout = &timedout;
+    s_waiters[0].owned = &owned;
+
+    exlib::Service::CreateFiber(aborted_waiter, &s_waiters[0], 128 * 1024,
+        "cv-abort");
+
+    ASSERT_TRUE(sync_wait_until([&] { return state.cv.count() == 1; }, 5000));
+
+    // Another unit owns the external lock: the normal re-acquire would park.
+    ASSERT_TRUE(state.lock.trylock());
+
+    state.cv.abort_waiters();
+
+    ASSERT_TRUE(sync_wait_until([&] { return done.value() == 1; }, 10000));
+    EXPECT_EQ(signaled.value(), 1);
+    EXPECT_EQ(timedout.value(), 0);
+    EXPECT_EQ(owned.value(), 0);
+    EXPECT_EQ(state.cv.count(), 0);
+
+    state.lock.unlock();
+}
