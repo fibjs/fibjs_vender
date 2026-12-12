@@ -924,3 +924,106 @@ TEST(exlib_locker, a_handed_off_lock_is_owned_before_the_waiter_runs)
 
     EXPECT_EQ(lock.count(), 0);
 }
+
+// ------------------------------------------------------ aborting a queued wait
+
+// abort() is the only way to give up a blocked lock() from another thread: the
+// ownership transfer happens in unlock(), so a waiter that is merely resumed
+// would run believing it owns the lock. The contract is "queued and removed ->
+// true, no ownership", "handoff already won -> false, the waiter owns it".
+
+struct AbortProbe {
+    exlib::Locker* lock;
+    exlib::atomic owned; // owned() right after the (possibly aborted) lock()
+    exlib::atomic done;
+};
+
+static AbortProbe s_abort_probe;
+
+static void abort_waiter(void* p)
+{
+    AbortProbe* probe = (AbortProbe*)p;
+
+    bool owned;
+
+    probe->lock->lock();
+    owned = probe->lock->owned();
+    probe->owned = owned ? 1 : 0;
+
+    // An aborted wait never got the lock; unlocking it anyway would be a
+    // contract violation (and trips the release assert in a debug build).
+    if (owned)
+        probe->lock->unlock();
+
+    probe->done.inc();
+}
+
+TEST(exlib_locker, abort_takes_a_queued_waiter_out_without_handing_the_lock_over)
+{
+    exlib::Locker lock;
+    exlib::Thread_base* waiter = NULL;
+
+    s_abort_probe.lock = &lock;
+    s_abort_probe.owned = 2;
+    s_abort_probe.done = 0;
+
+    lock.lock();
+    exlib::Service::CreateFiber(abort_waiter, &s_abort_probe, 128 * 1024,
+        "locker-abort", &waiter);
+
+    ASSERT_TRUE(sync_wait_until([&] { return lock.count() == 1; }, 5000));
+
+    EXPECT_TRUE(lock.abort(waiter));
+
+    ASSERT_TRUE(sync_wait_until([&] { return s_abort_probe.done.value() == 1; }, 10000));
+    EXPECT_EQ(s_abort_probe.owned.value(), 0);
+    EXPECT_EQ(lock.count(), 0);
+
+    // The lock was never handed over: its owner still has it, and releasing it
+    // here must leave a consistently unlocked locker (the retracted waiter bit
+    // is what keeps unlock() on the fast path).
+    EXPECT_TRUE(lock.owned());
+    lock.unlock();
+    EXPECT_FALSE(lock.owned());
+
+    // The queue accepts a new waiter afterwards.
+    EXPECT_TRUE(lock.trylock());
+    lock.unlock();
+}
+
+TEST(exlib_locker, abort_reports_false_once_the_handoff_won)
+{
+    exlib::Locker lock;
+    exlib::Thread_base* waiter = NULL;
+
+    s_abort_probe.lock = &lock;
+    s_abort_probe.owned = 2;
+    s_abort_probe.done = 0;
+
+    lock.lock();
+    exlib::Service::CreateFiber(abort_waiter, &s_abort_probe, 128 * 1024,
+        "locker-abort-won", &waiter);
+
+    ASSERT_TRUE(sync_wait_until([&] { return lock.count() == 1; }, 5000));
+
+    lock.unlock(); // transfers ownership to the queued waiter
+
+    EXPECT_FALSE(lock.abort(waiter));
+
+    ASSERT_TRUE(sync_wait_until([&] { return s_abort_probe.done.value() == 1; }, 10000));
+    EXPECT_EQ(s_abort_probe.owned.value(), 1);
+    EXPECT_EQ(lock.count(), 0);
+}
+
+TEST(exlib_locker, abort_of_a_unit_that_is_not_queued_reports_false)
+{
+    exlib::Locker lock;
+
+    // Nothing queued at all.
+    EXPECT_FALSE(lock.abort());
+
+    // An owner is not a waiter.
+    lock.lock();
+    EXPECT_FALSE(lock.abort());
+    lock.unlock();
+}

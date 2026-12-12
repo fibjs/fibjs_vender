@@ -210,4 +210,47 @@ bool Locker::owned(Task_base* current)
 
     return owner_of(m_state.load(std::memory_order_relaxed)) == current;
 }
+
+bool Locker::abort(Task_base* current)
+{
+    if (current == 0)
+        current = Thread_base::current();
+
+    ex_assert(current != 0);
+
+    bool found;
+
+    // Serialized against both the queueing path in lock_slow() (it queues while
+    // holding this spinlock) and unlock()'s handoff, so the waiter is either
+    // still in the queue here or already owns the lock.
+    m_lock.lock();
+
+    found = m_blocks.has(current);
+
+    if (found) {
+        m_blocks.remove(current);
+
+        // The waiter bit promises "someone is queued". The last waiter has to
+        // retract it, otherwise the next unlock() takes the handoff path with an
+        // empty queue (cheap, but it also trips the "a waiter published the bit,
+        // so one must be queued" assert in a debug build). The owner, if any,
+        // stays in the word.
+        if (m_blocks.empty()) {
+            intptr_t state = m_state.load(std::memory_order_relaxed);
+            Task_base* owner = owner_of(state);
+
+            if (owner != 0)
+                m_state.store((intptr_t)owner, std::memory_order_relaxed);
+        }
+    }
+
+    m_lock.unlock();
+
+    // Outside the spinlock: resume() may run the waiter immediately on this
+    // thread, and it must not find the lock held here.
+    if (found)
+        current->resume();
+
+    return found;
+}
 }

@@ -181,6 +181,17 @@ public:
     bool trylock(Task_base* current = NULL);
     bool owned(Task_base* current = NULL);
 
+    // Take a queued waiter out of the queue without handing it the lock, and
+    // resume it. Returns true when it was still queued (lock() then returns
+    // with owned() false and the caller must not assume ownership), false when
+    // the handoff already won - the waiter owns the lock and continues as a
+    // normal acquisition.
+    //
+    // This is the only way to give up a blocked lock() from another thread: the
+    // ownership transfer happens in unlock(), so a waiter that simply resumed
+    // would run believing it owns the lock.
+    bool abort(Task_base* current = NULL);
+
     int32_t count()
     {
         int32_t cnt;
