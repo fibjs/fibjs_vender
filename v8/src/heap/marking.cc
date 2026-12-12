@@ -4,6 +4,8 @@
 
 #include <limits>
 
+#include "src/base/platform/platform.h"
+#include "src/heap/marking-entry-diag.h"
 #include "src/heap/marking-inl.h"
 
 namespace v8 {
@@ -146,6 +148,32 @@ MarkBit MarkBit::FromForTesting(Address address) {
 // static
 MarkBit MarkBit::FromForTesting(Tagged<HeapObject> heap_object) {
   return MarkingBitmap::MarkBitFromAddress(heap_object.ptr());
+}
+
+void ReportBadMarkingEntry(const char* where, Address host, Address slot,
+                           Address value, Address cage_base) {
+  base::OS::PrintError(
+      "[DIAG-BAD-ENTRY] %s: value=0x%" V8PRIxPTR " host=0x%" V8PRIxPTR
+      " slot=0x%" V8PRIxPTR " slot_off=%" V8PRIdPTR
+      " cage=0x%" V8PRIxPTR "\n",
+      where, value, host, slot, static_cast<intptr_t>(slot - host), cage_base);
+  if (slot != kNullAddress) {
+    uint32_t raw = *reinterpret_cast<volatile uint32_t*>(slot);
+    base::OS::PrintError("[DIAG-BAD-ENTRY] raw slot word=0x%08x\n", raw);
+  }
+  if (host != kNullAddress) {
+    uint32_t map = *reinterpret_cast<volatile uint32_t*>(host);
+    base::OS::PrintError("[DIAG-BAD-ENTRY] host map=0x%08x (0x%" V8PRIxPTR
+                         ")\n",
+                         map, cage_base + map);
+    base::OS::PrintError("[DIAG-BAD-ENTRY] host bytes:");
+    for (int i = 0; i < 48; i += 4) {
+      uint32_t w = *reinterpret_cast<volatile uint32_t*>(host + i);
+      base::OS::PrintError(" %08x", w);
+    }
+    base::OS::PrintError("\n");
+  }
+  base::OS::Abort();
 }
 
 }  // namespace internal

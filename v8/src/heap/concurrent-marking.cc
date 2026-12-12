@@ -418,6 +418,21 @@ void ConcurrentMarking::RunMajor(JobDelegate* delegate,
 
         Address addr = object.address();
 
+        if (V8_UNLIKELY(v8_flags.diag_bad_marking_entry &&
+                        addr < isolate->cage_base() +
+                                   kDiagBadMarkingEntryLimit)) {
+          base::OS::PrintError(
+              "[DIAG-BAD-ENTRY] pop-major: entry=0x%" V8PRIxPTR
+              " addr=0x%" V8PRIxPTR " snapshot top=0x%" V8PRIxPTR
+              " limit=0x%" V8PRIxPTR " lo=0x%" V8PRIxPTR
+              " version=%" V8PRIuPTR " prev=%d\n",
+              object.ptr(), addr, young_pending_snapshot.top,
+              young_pending_snapshot.limit, young_pending_snapshot.large_object,
+              static_cast<uintptr_t>(young_pending_snapshot.version),
+              objects_processed);
+          base::OS::Abort();
+        }
+
         if (young_pending_snapshot.Contains(addr) || addr == new_large_object) {
           local_marking_worklists.PushOnHold(object);
         } else {
