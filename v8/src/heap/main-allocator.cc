@@ -316,7 +316,9 @@ void MainAllocator::ResetLab(Address start, Address end, Address extended_end) {
   }
   if (young_pending_allocations_) {
     DCHECK(!SupportsPendingAllocation());
-    young_pending_allocations_->UpdateLab(start, end);
+    // ExtendLAB() moves the allocation limit within [end, extended_end]
+    // without updating the tracker, so cover the whole extended LAB here.
+    young_pending_allocations_->UpdateLab(start, extended_end);
   }
 }
 
