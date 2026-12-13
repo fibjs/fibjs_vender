@@ -3858,6 +3858,7 @@ void MarkCompactCollector::ClearWeakCollections() {
 
 template <typename TObjectAndSlot, typename TMaybeSlot>
 void MarkCompactCollector::ClearWeakReferences(
+    const char* worklist_name,
     WeakObjects::WeakObjectWorklist<TObjectAndSlot>::Local& worklist,
     Tagged<HeapObjectReference> cleared_weak_ref) {
   static int diag_reported = 0;
@@ -3867,7 +3868,9 @@ void MarkCompactCollector::ClearWeakReferences(
       // A recorded slot always lives inside its host object, so it must fall
       // into the host object's page. A slot outside that page means the entry
       // went stale (the host was moved by a scavenge, or the page was freed)
-      // and dereferencing it can touch unmapped memory.
+      // and dereferencing it can touch unmapped memory. Report and abort: the
+      // entry is *not* skipped, skipping would silently change behaviour and
+      // could hide the very crash this hunt is after.
       const Address host = slot.heap_object.address();
       const Address slot_addr = slot.slot.address();
       const Address page_mask = (Address{1} << kPageSizeBits) - 1;
@@ -3880,15 +3883,17 @@ void MarkCompactCollector::ClearWeakReferences(
         if (diag_reported < 20) {
           ++diag_reported;
           base::OS::PrintError(
-              "[DIAG-WEAK-SLOT] host=0x%" V8PRIxPTR " host_page=[0x%" V8PRIxPTR
-              ",0x%" V8PRIxPTR ") slot=0x%" V8PRIxPTR
-              " offset=%" V8PRIdPTR " young=%d marking=%d\n",
-              host, page, page + page_mask + 1, slot_addr,
+              "[DIAG-WEAK-SLOT] worklist=%s host=0x%" V8PRIxPTR
+              " host_page=[0x%" V8PRIxPTR ",0x%" V8PRIxPTR
+              ") slot=0x%" V8PRIxPTR " offset=%" V8PRIdPTR
+              " young=%d gc_state=%d marking=%d\n",
+              worklist_name, host, page, page + page_mask + 1, slot_addr,
               static_cast<intptr_t>(slot_addr - host),
               HeapLayout::InYoungGeneration(slot.heap_object) ? 1 : 0,
+              static_cast<int>(heap_->gc_state()),
               heap_->incremental_marking()->IsMajorMarking() ? 1 : 0);
         }
-        continue;
+        base::OS::Abort();
       }
     }
     Tagged<HeapObject> value;
@@ -3918,12 +3923,14 @@ void MarkCompactCollector::ClearWeakReferences(
 void MarkCompactCollector::ClearTrivialWeakReferences() {
   Tagged<HeapObjectReference> cleared_weak_ref = ClearedValue(heap_->isolate());
   ClearWeakReferences<HeapObjectAndSlot, MaybeObjectSlot>(
+      "weak_references_trivial",
       local_weak_objects()->weak_references_trivial_local, cleared_weak_ref);
 }
 
 void MarkCompactCollector::ClearTrustedWeakReferences() {
   Tagged<HeapObjectReference> cleared_weak_ref = ClearedTrustedValue();
   ClearWeakReferences<TrustedObjectAndSlot, ProtectedMaybeObjectSlot>(
+      "weak_references_trusted",
       local_weak_objects()->weak_references_trusted_local, cleared_weak_ref);
 }
 

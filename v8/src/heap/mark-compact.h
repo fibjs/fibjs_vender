@@ -341,6 +341,7 @@ class MarkCompactCollector final {
   // Common implementation of the above two.
   template <typename TObjectAndSlot, typename TMaybeSlot>
   void ClearWeakReferences(
+      const char* worklist_name,
       WeakObjects::WeakObjectWorklist<TObjectAndSlot>::Local& worklist,
       Tagged<HeapObjectReference> cleared_weak_ref);
 
