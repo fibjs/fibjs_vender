@@ -32,6 +32,33 @@ class V8_EXPORT_PRIVATE SegmentBase {
   const uint16_t capacity_;
   uint16_t index_ = 0;
 };
+
+// fibjs-local diagnostic (temporary): the x64 addons crash pops entries that can
+// not be heap objects and reads weak slots from unmapped pages. Both point at a
+// segment whose `index_`/`capacity_` no longer holds: a pop on an empty segment
+// reads `entry(0xFFFF)`, ~512 KiB past the segment, and returns garbage
+// (observed: 0x188d00000001). Release builds compile the DCHECKs out, so such a
+// transition escapes silently. Report and abort at the first invalid one. `ret`
+// is resolved to a file offset through /proc/self/maps, so the call site can be
+// symbolized without the exact CI binary.
+void ReportWorklistCorruption(const char* where, const void* segment,
+                              const void* entries, size_t capacity,
+                              size_t index, const void* ret);
+
+// Same as above but prints only; used by callers that own the abort decision.
+void DumpWorklistSegmentForDiag(const char* where, const void* segment,
+                                const void* entries, size_t capacity,
+                                size_t index);
+
+// Prints the /proc/self/maps line of `addr` plus its file offset.
+void PrintAddressMappingForDiag(const char* tag, const void* addr);
+
+#if defined(__clang__) || defined(__GNUC__)
+#define HEAP_BASE_DIAG_RETURN_ADDRESS() (__builtin_return_address(0))
+#else
+#define HEAP_BASE_DIAG_RETURN_ADDRESS() (nullptr)
+#endif
+
 }  // namespace internal
 
 class V8_EXPORT_PRIVATE WorklistBase final {
@@ -244,7 +271,6 @@ class Worklist<EntryType, MinSegmentSize>::Segment final
 
   Segment* next() const { return next_; }
   void set_next(Segment* segment) { next_ = segment; }
-
  private:
   static constexpr size_t MallocSizeForCapacity(size_t num_entries) {
     return sizeof(Segment) + sizeof(EntryType) * num_entries;
@@ -268,13 +294,23 @@ class Worklist<EntryType, MinSegmentSize>::Segment final
 
 template <typename EntryType, uint16_t MinSegmentSize>
 void Worklist<EntryType, MinSegmentSize>::Segment::Push(EntryType e) {
-  DCHECK(!IsFull());
+  if (V8_UNLIKELY(index_ >= capacity_)) {
+    internal::ReportWorklistCorruption("seg-push-overflow", this,
+                                       reinterpret_cast<void*>(this + 1),
+                                       capacity_, index_,
+                                       HEAP_BASE_DIAG_RETURN_ADDRESS());
+  }
   entry(index_++) = e;
 }
 
 template <typename EntryType, uint16_t MinSegmentSize>
 void Worklist<EntryType, MinSegmentSize>::Segment::Pop(EntryType* e) {
-  DCHECK(!IsEmpty());
+  if (V8_UNLIKELY(index_ == 0 || index_ > capacity_)) {
+    internal::ReportWorklistCorruption("seg-pop-invalid", this,
+                                       reinterpret_cast<void*>(this + 1),
+                                       capacity_, index_,
+                                       HEAP_BASE_DIAG_RETURN_ADDRESS());
+  }
   *e = entry(--index_);
 }
 
@@ -328,6 +364,19 @@ class Worklist<EntryType, MinSegmentSize>::Local final {
   bool IsGlobalEmpty() const;
 
   size_t PushSegmentSize() const { return push_segment_->Size(); }
+
+  // fibjs-local diagnostic (temporary): read-only access to the pop segment so
+  // crash reports can dump the memory that produced a bogus entry.
+  const void* diag_pop_segment() const { return pop_segment_; }
+  size_t diag_pop_size() const { return pop_segment_->Size(); }
+  size_t diag_pop_capacity() const { return pop_segment_->Capacity(); }
+  const void* diag_pop_entries() const {
+    if (pop_segment_ == internal::SegmentBase::GetSentinelSegmentAddress()) {
+      return nullptr;
+    }
+    return reinterpret_cast<const void*>(
+        static_cast<const Segment*>(pop_segment_) + 1);
+  }
 
   void Publish();
 

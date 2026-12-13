@@ -10,6 +10,7 @@
 
 #include <unordered_map>
 
+#include "src/heap/base/worklist.h"
 #include "src/heap/cppgc-js/cpp-marking-state-inl.h"
 #include "src/heap/marking-entry-diag.h"
 #include "src/objects/embedder-data-slot.h"
@@ -37,13 +38,27 @@ void MarkingWorklists::Local::Push(Tagged<HeapObject> object) {
 
 bool MarkingWorklists::Local::Pop(Tagged<HeapObject>* object) {
   if (active_->Pop(object)) {
-    if (V8_UNLIKELY(v8_flags.diag_bad_marking_entry) &&
-        DiagIsBadWorklistEntry(*object)) {
-      // The entry was in the worklist without going through Push (or the
-      // segment's top advertised an entry that was never written).
-      ReportBadMarkingEntry("worklist-pop", kNullAddress, kNullAddress,
-                            object->ptr(), kNullAddress,
-                            V8_DIAG_RETURN_ADDRESS());
+    if (V8_UNLIKELY(v8_flags.diag_bad_marking_entry)) {
+      // Read the entry once into a local: the value that is tested must be the
+      // value that is reported.
+      Tagged<HeapObject> popped = *object;
+      if (DiagIsBadWorklistEntry(popped)) {
+        base::OS::PrintError(
+            "[DIAG-BAD-ENTRY] pop-site: this=%p active=%p context=0x%"
+            V8PRIxPTR " per_context=%d\n",
+            this, active_, active_context_, is_per_context_mode_ ? 1 : 0);
+        ::heap::base::internal::DumpWorklistSegmentForDiag(
+            "worklist-pop", active_->diag_pop_segment(),
+            active_->diag_pop_entries(), active_->diag_pop_capacity(),
+            active_->diag_pop_size());
+        ::heap::base::internal::PrintAddressMappingForDiag(
+            "ret", reinterpret_cast<const void*>(V8_DIAG_RETURN_ADDRESS()));
+        // The entry was in the worklist without going through Push (or the
+        // segment's top advertised an entry that was never written).
+        ReportBadMarkingEntry("worklist-pop", kNullAddress, kNullAddress,
+                              popped.ptr(), kNullAddress,
+                              V8_DIAG_RETURN_ADDRESS());
+      }
     }
     return true;
   }
