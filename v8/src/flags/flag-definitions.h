@@ -2272,6 +2272,10 @@ DEFINE_BOOL(trace_concurrent_marking, false, "trace concurrent marking")
 // found; pass --no-diag-bad-marking-entry to switch it off.
 DEFINE_BOOL(diag_bad_marking_entry, true,
             "report marking entries that look like garbage")
+// fibjs-local: report weak-reference worklist entries whose slot is outside the
+// host object's page (the x64 crash dereferenced such a slot).
+DEFINE_BOOL(diag_bad_weak_slot, true,
+            "report weak reference slots outside their host page")
 DEFINE_BOOL(concurrent_sweeping, true, "use concurrent sweeping")
 DEFINE_NEG_NEG_IMPLICATION(concurrent_sweeping,
                            concurrent_array_buffer_sweeping)

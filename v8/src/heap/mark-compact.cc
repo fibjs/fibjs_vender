@@ -3860,8 +3860,37 @@ template <typename TObjectAndSlot, typename TMaybeSlot>
 void MarkCompactCollector::ClearWeakReferences(
     WeakObjects::WeakObjectWorklist<TObjectAndSlot>::Local& worklist,
     Tagged<HeapObjectReference> cleared_weak_ref) {
+  static int diag_reported = 0;
   TObjectAndSlot slot;
   while (worklist.Pop(&slot)) {
+    if (V8_UNLIKELY(v8_flags.diag_bad_weak_slot)) {
+      // A recorded slot always lives inside its host object, so it must fall
+      // into the host object's page. A slot outside that page means the entry
+      // went stale (the host was moved by a scavenge, or the page was freed)
+      // and dereferencing it can touch unmapped memory.
+      const Address host = slot.heap_object.address();
+      const Address slot_addr = slot.slot.address();
+      const Address page_mask = (Address{1} << kPageSizeBits) - 1;
+      const Address page = host & ~page_mask;
+      // Large objects span pages, so only regular-page hosts are checked.
+      const bool host_on_regular_page =
+          !MemoryChunk::FromHeapObject(slot.heap_object)->IsLargePage();
+      if (host_on_regular_page &&
+          (slot_addr < page || slot_addr > page + page_mask)) {
+        if (diag_reported < 20) {
+          ++diag_reported;
+          base::OS::PrintError(
+              "[DIAG-WEAK-SLOT] host=0x%" V8PRIxPTR " host_page=[0x%" V8PRIxPTR
+              ",0x%" V8PRIxPTR ") slot=0x%" V8PRIxPTR
+              " offset=%" V8PRIdPTR " young=%d marking=%d\n",
+              host, page, page + page_mask + 1, slot_addr,
+              static_cast<intptr_t>(slot_addr - host),
+              HeapLayout::InYoungGeneration(slot.heap_object) ? 1 : 0,
+              heap_->incremental_marking()->IsMajorMarking() ? 1 : 0);
+        }
+        continue;
+      }
+    }
     Tagged<HeapObject> value;
     // The slot could have been overwritten, so we have to treat it
     // as [Protected]MaybeObjectSlot.
