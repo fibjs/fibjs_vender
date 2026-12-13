@@ -11,6 +11,11 @@
 
 #include <cinttypes>
 #include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <mutex>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "src/base/platform/platform.h"
 
@@ -23,6 +28,286 @@ bool WorklistBase::predictable_order_ = false;
 void WorklistBase::EnforcePredictableOrder() { predictable_order_ = true; }
 
 namespace internal {
+
+namespace {
+void PrintMappingFor(const char* tag, const void* addr);
+}  // namespace
+
+namespace audit {
+bool g_worklist_audit_verbose = false;
+}  // namespace audit
+
+bool g_worklist_audit_enabled = [] {
+  const char* value = ::getenv("FIBJS_WORKLIST_AUDIT");
+  if (value == nullptr || value[0] == '\0' || value[0] == '0') return false;
+  audit::g_worklist_audit_verbose = (value[0] == '2');
+  return true;
+}();
+
+namespace {
+
+struct LiveSegment {
+  size_t capacity;
+  size_t bytes;
+};
+
+struct AuditState {
+  std::mutex mu;
+  // Segments that were created and not yet deleted.
+  std::unordered_map<const void*, LiveSegment> live;
+  // Segments currently linked into a global worklist.
+  std::unordered_set<const void*> published;
+  // Recently deleted segments, kept as tombstones to detect use-after-free.
+  std::unordered_set<const void*> dead;
+  std::deque<const void*> dead_order;
+  // Number of printed reports per anomaly kind; keeps logs readable.
+  std::unordered_map<const char*, uint64_t> printed;
+  size_t live_bytes = 0;
+  size_t max_capacity = 0;
+  uint64_t creates = 0;
+  uint64_t deletes = 0;
+  uint64_t pushes = 0;
+  uint64_t pops = 0;
+  uint64_t list_pushes = 0;
+  uint64_t list_pops = 0;
+  uint64_t anomalies = 0;
+};
+
+AuditState& State() {
+  static AuditState* state = new AuditState();
+  return *state;
+}
+
+constexpr size_t kMaxTombstones = 8192;
+
+void PrintAnomaly(const char* what, const void* segment, size_t capacity,
+                  size_t index, uint64_t word, const void* ret) {
+  AuditState& s = State();
+  uint64_t& printed = s.printed[what];
+  if (printed >= 20) return;
+  ++printed;
+  v8::base::OS::PrintError(
+      "[WL-AUDIT] %s seg=%p cap=%zu idx=%zu word=0x%016" PRIx64 "\n", what,
+      segment, capacity, index, word);
+  PrintMappingFor("ret", ret);
+}
+
+void PrintSummary() {
+  AuditState& s = State();
+  v8::base::OS::PrintError(
+      "[WL-AUDIT] summary: live=%zu live_bytes=%zu max_cap=%zu published=%zu "
+      "creates=%" PRIu64 " deletes=%" PRIu64 " pushes=%" PRIu64
+      " pops=%" PRIu64 " list_push=%" PRIu64 " list_pop=%" PRIu64
+      " anomalies=%" PRIu64 "\n",
+      s.live.size(), s.live_bytes, s.max_capacity, s.published.size(),
+      s.creates, s.deletes, s.pushes, s.pops, s.list_pushes, s.list_pops,
+      s.anomalies);
+}
+
+void MaybeSummary(uint64_t ops) {
+  if ((ops & ((uint64_t{1} << 18) - 1)) == 0) PrintSummary();
+}
+
+// Prints the counters once at normal process exit, so an ordinary local run
+// always leaves a worklist audit trail even when nothing goes wrong.
+struct AuditAtExit {
+  AuditAtExit() {
+    if (g_worklist_audit_enabled) std::atexit([] { PrintSummary(); });
+  }
+} g_audit_at_exit;
+
+// A word that can not be a tagged heap pointer: it points below the first page,
+// its untagged address is 4 GiB aligned (the crash values 0x188d00000001 /
+// 0x326c00000001), or it is a uniform byte pattern such as the fill value of a
+// freed allocation (glibc MALLOC_PERTURB_ or a poison pattern).
+bool BadWord(uint64_t word) {
+  if (word == 0) return false;
+  if (word < 0x1000 || (word & 0xFFFFFFFFull) == 0) return true;
+  const uint64_t repeated =
+      (word & 0xffull) * 0x0101010101010101ull;
+  return word == repeated;
+}
+
+void Tombstone(const void* segment) {
+  AuditState& s = State();
+  s.dead.insert(segment);
+  s.dead_order.push_back(segment);
+  while (s.dead_order.size() > kMaxTombstones) {
+    s.dead.erase(s.dead_order.front());
+    s.dead_order.pop_front();
+  }
+}
+
+}  // namespace
+
+namespace audit {
+
+void OnCreate(const void* segment, size_t capacity, size_t entries_bytes,
+              const void* ret) {
+  AuditState& s = State();
+  std::lock_guard<std::mutex> lock(s.mu);
+  s.creates++;
+  s.live_bytes += entries_bytes;
+  if (capacity > s.max_capacity) s.max_capacity = capacity;
+  // The allocator may hand out a previously freed address again; that is not a
+  // use-after-free, so the tombstone has to go.
+  s.dead.erase(segment);
+  if (!s.live.emplace(segment, LiveSegment{capacity, entries_bytes}).second) {
+    s.anomalies++;
+    PrintAnomaly("create-duplicate", segment, capacity, 0, 0, ret);
+  }
+  if (g_worklist_audit_verbose) {
+    v8::base::OS::PrintError("[WL-AUDIT] create seg=%p cap=%zu bytes=%zu\n",
+                             segment, capacity, entries_bytes);
+  }
+}
+
+void OnDelete(const void* segment, const char* site, const void* ret) {
+  AuditState& s = State();
+  std::lock_guard<std::mutex> lock(s.mu);
+  s.deletes++;
+  auto it = s.live.find(segment);
+  if (it == s.live.end()) {
+    s.anomalies++;
+    v8::base::OS::PrintError("[WL-AUDIT] delete-site=%s\n", site);
+    PrintAnomaly("delete-unknown", segment, 0, 0, 0, ret);
+    Tombstone(segment);
+    return;
+  }
+  if (s.published.count(segment) != 0) {
+    s.anomalies++;
+    v8::base::OS::PrintError("[WL-AUDIT] delete-site=%s\n", site);
+    PrintAnomaly("delete-published", segment, it->second.capacity, 0, 0, ret);
+    s.published.erase(segment);
+  }
+  s.live_bytes -= it->second.bytes;
+  s.live.erase(it);
+  Tombstone(segment);
+  if (g_worklist_audit_verbose) {
+    v8::base::OS::PrintError("[WL-AUDIT] delete seg=%p site=%s\n", segment, site);
+  }
+}
+
+void OnPush(const void* segment, const void* entry_addr, size_t index,
+            size_t capacity, const void* ret) {
+  AuditState& s = State();
+  if (index >= capacity) {
+    std::lock_guard<std::mutex> lock(s.mu);
+    s.anomalies++;
+    PrintAnomaly("push-index-oob", segment, capacity, index, 0, ret);
+    return;
+  }
+  // The slot is supposed to hold the free-slot canary until this push writes
+  // it. Anything else means either a wild write or a second writer for the same
+  // segment (double publish).
+  const uint64_t word =
+      entry_addr == nullptr
+          ? 0
+          : *reinterpret_cast<volatile const uint64_t*>(entry_addr);
+  if (word != 0xA5A5A5A5A5A5A5A5ull) {
+    std::lock_guard<std::mutex> lock(s.mu);
+    s.anomalies++;
+    PrintAnomaly("push-slot-clobbered", segment, capacity, index, word, ret);
+    MaybeSummary(s.pushes + s.pops);
+    return;
+  }
+  // Sampling keeps the auditor affordable for full-suite runs; index and canary
+  // checks above are unconditional and cheap.
+  static thread_local uint32_t sampled = 0;
+  if ((++sampled & 63u) != 0) {
+    std::lock_guard<std::mutex> lock(s.mu);
+    s.pushes++;
+    return;
+  }
+  std::lock_guard<std::mutex> lock(s.mu);
+  s.pushes++;
+  if (s.dead.count(segment) != 0) {
+    s.anomalies++;
+    PrintAnomaly("push-after-free", segment, capacity, index, word, ret);
+  } else if (s.live.count(segment) == 0) {
+    s.anomalies++;
+    PrintAnomaly("push-unknown", segment, capacity, index, word, ret);
+  }
+  MaybeSummary(s.pushes + s.pops);
+}
+
+void OnPop(const void* segment, const void* entry_addr, size_t index,
+           size_t capacity, const void* ret) {
+  AuditState& s = State();
+  const uint64_t word =
+      entry_addr == nullptr
+          ? 0
+          : *reinterpret_cast<volatile const uint64_t*>(entry_addr);
+  const bool canary = (word == 0xA5A5A5A5A5A5A5A5ull);
+  if (index == 0 || index > capacity || canary || BadWord(word)) {
+    std::lock_guard<std::mutex> lock(s.mu);
+    s.anomalies++;
+    if (index == 0) {
+      PrintAnomaly("pop-empty", segment, capacity, index, word, ret);
+    } else if (index > capacity) {
+      PrintAnomaly("pop-index-oob", segment, capacity, index, word, ret);
+    } else if (canary) {
+      // The slot was never written but the index claims it was.
+      PrintAnomaly("pop-canary", segment, capacity, index, word, ret);
+    } else {
+      PrintAnomaly("pop-bad-word", segment, capacity, index, word, ret);
+    }
+    MaybeSummary(s.pushes + s.pops);
+    return;
+  }
+  static thread_local uint32_t sampled = 0;
+  if ((++sampled & 63u) != 0) {
+    std::lock_guard<std::mutex> lock(s.mu);
+    s.pops++;
+    return;
+  }
+  std::lock_guard<std::mutex> lock(s.mu);
+  s.pops++;
+  if (s.dead.count(segment) != 0) {
+    s.anomalies++;
+    PrintAnomaly("pop-after-free", segment, capacity, index, word, ret);
+  } else if (s.live.count(segment) == 0) {
+    s.anomalies++;
+    PrintAnomaly("pop-unknown", segment, capacity, index, word, ret);
+  }
+  MaybeSummary(s.pushes + s.pops);
+}
+
+void OnListPush(const void* segment, const void* ret) {
+  AuditState& s = State();
+  std::lock_guard<std::mutex> lock(s.mu);
+  s.list_pushes++;
+  if (s.published.count(segment) != 0) {
+    s.anomalies++;
+    auto it = s.live.find(segment);
+    PrintAnomaly("publish-twice", segment,
+                 it == s.live.end() ? 0 : it->second.capacity, 0, 0, ret);
+  } else if (s.live.count(segment) == 0) {
+    s.anomalies++;
+    PrintAnomaly("publish-unknown", segment, 0, 0, 0, ret);
+  }
+  s.published.insert(segment);
+  if (g_worklist_audit_verbose) {
+    v8::base::OS::PrintError("[WL-AUDIT] publish seg=%p\n", segment);
+  }
+}
+
+void OnListPop(const void* segment, const void* ret) {
+  AuditState& s = State();
+  std::lock_guard<std::mutex> lock(s.mu);
+  s.list_pops++;
+  if (s.published.erase(segment) == 0) {
+    s.anomalies++;
+    auto it = s.live.find(segment);
+    PrintAnomaly("steal-unpublished", segment,
+                 it == s.live.end() ? 0 : it->second.capacity, 0, 0, ret);
+  }
+  if (g_worklist_audit_verbose) {
+    v8::base::OS::PrintError("[WL-AUDIT] steal seg=%p\n", segment);
+  }
+}
+
+}  // namespace audit
 
 // static
 SegmentBase* SegmentBase::GetSentinelSegmentAddress() {

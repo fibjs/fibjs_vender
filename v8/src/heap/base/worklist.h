@@ -6,6 +6,7 @@
 #define V8_HEAP_BASE_WORKLIST_H_
 
 #include <cstddef>
+#include <cstring>
 #include <utility>
 
 #include "src/base/logging.h"
@@ -58,6 +59,34 @@ void PrintAddressMappingForDiag(const char* tag, const void* addr);
 #else
 #define HEAP_BASE_DIAG_RETURN_ADDRESS() (nullptr)
 #endif
+
+// fibjs-local auditor (temporary): enabled by FIBJS_WORKLIST_AUDIT at startup.
+// While enabled, every segment creation/deletion/publication and every push/pop
+// is checked against a registry of live segments, and anomalies are printed
+// immediately *without* aborting. That turns "rare crash" into "visible
+// invariant violation on a normal local run".
+//   FIBJS_WORKLIST_AUDIT=1  anomalies + periodic counters
+//   FIBJS_WORKLIST_AUDIT=2  also every publish/steal/delete event
+namespace audit {
+
+extern V8_EXPORT_PRIVATE bool g_worklist_audit_verbose;
+
+V8_EXPORT_PRIVATE void OnCreate(const void* segment, size_t capacity,
+                                size_t entries_bytes, const void* ret);
+V8_EXPORT_PRIVATE void OnDelete(const void* segment, const char* site,
+                                const void* ret);
+V8_EXPORT_PRIVATE void OnPush(const void* segment, const void* entry_addr,
+                              size_t index, size_t capacity,
+                              const void* ret);
+V8_EXPORT_PRIVATE void OnPop(const void* segment, const void* entry_addr,
+                             size_t index, size_t capacity, const void* ret);
+V8_EXPORT_PRIVATE void OnListPush(const void* segment, const void* ret);
+V8_EXPORT_PRIVATE void OnListPop(const void* segment, const void* ret);
+
+}  // namespace audit
+
+// Read once at process start; false in a normal build.
+V8_EXPORT_PRIVATE extern bool g_worklist_audit_enabled;
 
 }  // namespace internal
 
@@ -170,7 +199,10 @@ void Worklist<EntryType, MinSegmentSize>::Clear() {
   while (current != nullptr) {
     Segment* tmp = current;
     current = current->next();
-    Segment::Delete(tmp);
+    if (V8_UNLIKELY(internal::g_worklist_audit_enabled)) {
+      internal::audit::OnListPop(tmp, HEAP_BASE_DIAG_RETURN_ADDRESS());
+    }
+    Segment::Delete(tmp, "clear");
   }
   top_ = nullptr;
 }
@@ -194,7 +226,10 @@ void Worklist<EntryType, MinSegmentSize>::Update(Callback callback) {
       }
       Segment* tmp = current;
       current = current->next();
-      Segment::Delete(tmp);
+      if (V8_UNLIKELY(internal::g_worklist_audit_enabled)) {
+        internal::audit::OnListPop(tmp, HEAP_BASE_DIAG_RETURN_ADDRESS());
+      }
+      Segment::Delete(tmp, "update");
     } else {
       prev = current;
       current = current->next();
@@ -255,11 +290,28 @@ class Worklist<EntryType, MinSegmentSize>::Segment final
       v8::base::FatalOOM(v8::base::OOMType::kProcess,
                          "Worklist::Segment::Create");
     }
-    return new (result.ptr)
+    Segment* segment = new (result.ptr)
         Segment(CapacityForMallocSize(result.count * sizeof(char)));
+    if (V8_UNLIKELY(internal::g_worklist_audit_enabled)) {
+      // Poison the entry array: a slot that is not the canary when a push is
+      // about to write it was clobbered by somebody else, and a pop that reads
+      // the canary means the index no longer describes the written range.
+      std::memset(static_cast<void*>(segment + 1), 0xA5,
+                  sizeof(EntryType) * segment->Capacity());
+      internal::audit::OnCreate(
+          segment, segment->Capacity(),
+          sizeof(Segment) + sizeof(EntryType) * segment->Capacity(),
+          HEAP_BASE_DIAG_RETURN_ADDRESS());
+    }
+    return segment;
   }
 
-  static void Delete(Segment* segment) { v8::base::Free(segment); }
+  static void Delete(Segment* segment, const char* site = "unknown") {
+    if (V8_UNLIKELY(internal::g_worklist_audit_enabled)) {
+      internal::audit::OnDelete(segment, site, HEAP_BASE_DIAG_RETURN_ADDRESS());
+    }
+    v8::base::Free(segment);
+  }
 
   V8_INLINE void Push(EntryType entry);
   V8_INLINE void Pop(EntryType* entry);
@@ -294,7 +346,12 @@ class Worklist<EntryType, MinSegmentSize>::Segment final
 
 template <typename EntryType, uint16_t MinSegmentSize>
 void Worklist<EntryType, MinSegmentSize>::Segment::Push(EntryType e) {
+  if (V8_UNLIKELY(internal::g_worklist_audit_enabled)) {
+    internal::audit::OnPush(this, &entry(index_), index_, capacity_,
+                            HEAP_BASE_DIAG_RETURN_ADDRESS());
+  }
   if (V8_UNLIKELY(index_ >= capacity_)) {
+    if (internal::g_worklist_audit_enabled) return;  // do not write out of bounds
     internal::ReportWorklistCorruption("seg-push-overflow", this,
                                        reinterpret_cast<void*>(this + 1),
                                        capacity_, index_,
@@ -305,6 +362,18 @@ void Worklist<EntryType, MinSegmentSize>::Segment::Push(EntryType e) {
 
 template <typename EntryType, uint16_t MinSegmentSize>
 void Worklist<EntryType, MinSegmentSize>::Segment::Pop(EntryType* e) {
+  if (V8_UNLIKELY(internal::g_worklist_audit_enabled)) {
+    internal::audit::OnPop(this, index_ > 0 ? &entry(index_ - 1) : nullptr,
+                           index_, capacity_, HEAP_BASE_DIAG_RETURN_ADDRESS());
+    if (index_ == 0 || index_ > capacity_) return;  // leave *e untouched
+    --index_;
+    *e = entry(index_);
+    // Restore the free-slot canary. Slots at or above index_ must always hold
+    // it, which is what makes "push wrote into a clobbered slot" reliable even
+    // after a pop/push cycle reuses the same segment.
+    std::memset(static_cast<void*>(&entry(index_)), 0xA5, sizeof(EntryType));
+    return;
+  }
   if (V8_UNLIKELY(index_ == 0 || index_ > capacity_)) {
     internal::ReportWorklistCorruption("seg-pop-invalid", this,
                                        reinterpret_cast<void*>(this + 1),
@@ -322,6 +391,12 @@ void Worklist<EntryType, MinSegmentSize>::Segment::Update(Callback callback) {
     if (callback(entry(i), &entry(new_index))) {
       new_index++;
     }
+  }
+  if (V8_UNLIKELY(internal::g_worklist_audit_enabled)) {
+    // Compaction leaves stale copies behind; restore the canary so the next
+    // push into a free slot is not mistaken for a clobbered one.
+    std::memset(static_cast<void*>(&entry(new_index)), 0xA5,
+                sizeof(EntryType) * (index_ - new_index));
   }
   index_ = new_index;
 }
@@ -386,6 +461,8 @@ class Worklist<EntryType, MinSegmentSize>::Local final {
 
  private:
   void PublishPushSegment();
+  // fibjs-local diagnostic: refill a segment with the free-slot canary.
+  void ResetSegmentForAudit(internal::SegmentBase* segment);
   void PublishPopSegment();
   bool StealPopSegment();
 
@@ -393,9 +470,10 @@ class Worklist<EntryType, MinSegmentSize>::Local final {
     // Bottleneck for filtering in crash dumps.
     return Segment::Create(MinSegmentSize);
   }
-  void DeleteSegment(internal::SegmentBase* segment) const {
+  void DeleteSegment(internal::SegmentBase* segment,
+                     const char* site = "unknown") const {
     if (segment == internal::SegmentBase::GetSentinelSegmentAddress()) return;
-    Segment::Delete(static_cast<Segment*>(segment));
+    Segment::Delete(static_cast<Segment*>(segment), site);
   }
 
   inline Segment* push_segment() {
@@ -434,8 +512,8 @@ template <typename EntryType, uint16_t MinSegmentSize>
 Worklist<EntryType, MinSegmentSize>::Local::~Local() {
   CHECK_IMPLIES(push_segment_, push_segment_->IsEmpty());
   CHECK_IMPLIES(pop_segment_, pop_segment_->IsEmpty());
-  DeleteSegment(push_segment_);
-  DeleteSegment(pop_segment_);
+  DeleteSegment(push_segment_, "local-dtor");
+  DeleteSegment(pop_segment_, "local-dtor");
 }
 
 template <typename EntryType, uint16_t MinSegmentSize>
@@ -495,14 +573,22 @@ void Worklist<EntryType, MinSegmentSize>::Local::Merge(
 
 template <typename EntryType, uint16_t MinSegmentSize>
 void Worklist<EntryType, MinSegmentSize>::Local::PublishPushSegment() {
-  if (push_segment_ != internal::SegmentBase::GetSentinelSegmentAddress())
+  if (push_segment_ != internal::SegmentBase::GetSentinelSegmentAddress()) {
+    if (V8_UNLIKELY(internal::g_worklist_audit_enabled)) {
+      internal::audit::OnListPush(push_segment_, HEAP_BASE_DIAG_RETURN_ADDRESS());
+    }
     worklist_.Push(push_segment());
+  }
 }
 
 template <typename EntryType, uint16_t MinSegmentSize>
 void Worklist<EntryType, MinSegmentSize>::Local::PublishPopSegment() {
-  if (pop_segment_ != internal::SegmentBase::GetSentinelSegmentAddress())
+  if (pop_segment_ != internal::SegmentBase::GetSentinelSegmentAddress()) {
+    if (V8_UNLIKELY(internal::g_worklist_audit_enabled)) {
+      internal::audit::OnListPush(pop_segment_, HEAP_BASE_DIAG_RETURN_ADDRESS());
+    }
     worklist_.Push(pop_segment());
+  }
 }
 
 template <typename EntryType, uint16_t MinSegmentSize>
@@ -510,7 +596,10 @@ bool Worklist<EntryType, MinSegmentSize>::Local::StealPopSegment() {
   if (worklist_.IsEmpty()) return false;
   Segment* new_segment = nullptr;
   if (worklist_.Pop(&new_segment)) {
-    DeleteSegment(pop_segment_);
+    if (V8_UNLIKELY(internal::g_worklist_audit_enabled)) {
+      internal::audit::OnListPop(new_segment, HEAP_BASE_DIAG_RETURN_ADDRESS());
+    }
+    DeleteSegment(pop_segment_, "steal");
     pop_segment_ = new_segment;
     return true;
   }
@@ -519,8 +608,23 @@ bool Worklist<EntryType, MinSegmentSize>::Local::StealPopSegment() {
 
 template <typename EntryType, uint16_t MinSegmentSize>
 void Worklist<EntryType, MinSegmentSize>::Local::Clear() {
+  if (V8_UNLIKELY(internal::g_worklist_audit_enabled)) {
+    ResetSegmentForAudit(push_segment_);
+    ResetSegmentForAudit(pop_segment_);
+    return;
+  }
   push_segment_->Clear();
   pop_segment_->Clear();
+}
+
+template <typename EntryType, uint16_t MinSegmentSize>
+void Worklist<EntryType, MinSegmentSize>::Local::ResetSegmentForAudit(
+    internal::SegmentBase* base) {
+  if (base == internal::SegmentBase::GetSentinelSegmentAddress()) return;
+  Segment* segment = static_cast<Segment*>(base);
+  std::memset(static_cast<void*>(segment + 1), 0xA5,
+              sizeof(EntryType) * segment->Capacity());
+  segment->Clear();
 }
 
 }  // namespace heap::base
