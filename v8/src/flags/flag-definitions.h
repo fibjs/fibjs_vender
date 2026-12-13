@@ -2267,6 +2267,11 @@ DEFINE_INT(ephemeron_fixpoint_iterations, 10,
            "number of fixpoint iterations it takes to switch to linear "
            "ephemeron algorithm")
 DEFINE_BOOL(trace_concurrent_marking, false, "trace concurrent marking")
+// fibjs-local: report marking entries that cannot be heap objects instead of
+// faulting while loading their map. Temporary, remove once the addons crash is
+// found; pass --no-diag-bad-marking-entry to switch it off.
+DEFINE_BOOL(diag_bad_marking_entry, true,
+            "report marking entries that look like garbage")
 DEFINE_BOOL(concurrent_sweeping, true, "use concurrent sweeping")
 DEFINE_NEG_NEG_IMPLICATION(concurrent_sweeping,
                            concurrent_array_buffer_sweeping)

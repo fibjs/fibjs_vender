@@ -49,6 +49,7 @@
 #include "src/heap/marking-state-inl.h"
 #include "src/heap/marking-visitor-inl.h"
 #include "src/heap/marking.h"
+#include "src/heap/marking-entry-diag.h"
 #include "src/heap/memory-allocator.h"
 #include "src/heap/memory-chunk-layout.h"
 #include "src/heap/memory-chunk-metadata.h"
@@ -2193,6 +2194,9 @@ std::pair<size_t, size_t> MarkCompactCollector::ProcessMarkingWorklist(
   Tagged<HeapObject> object;
   size_t bytes_processed = 0;
   size_t objects_processed = 0;
+  Tagged<HeapObject> diag_prev[8];
+  int diag_prev_pos = 0;
+  int diag_prev_count = 0;
   bool is_per_context_mode = local_marking_worklists_->IsPerContextMode();
   Isolate* const isolate = heap_->isolate();
   const auto start = v8::base::TimeTicks::Now();
@@ -2205,6 +2209,24 @@ std::pair<size_t, size_t> MarkCompactCollector::ProcessMarkingWorklist(
 
   while (local_marking_worklists_->Pop(&object) ||
          local_marking_worklists_->PopOnHold(&object)) {
+    if (V8_UNLIKELY(v8_flags.diag_bad_marking_entry &&
+                    DiagIsBadMarkingEntry(object.address()))) {
+      base::OS::PrintError(
+          "[DIAG-BAD-ENTRY] pop-mark-compact: entry=0x%" V8PRIxPTR
+          " addr=0x%" V8PRIxPTR " cage=0x%" V8PRIxPTR
+          " objects_processed=%" V8PRIuPTR "\n",
+          object.ptr(), object.address(), isolate->cage_base(),
+          objects_processed);
+      base::OS::PrintError("[DIAG-BAD-ENTRY] previous entries:");
+      for (int i = 0; i < diag_prev_count; i++) {
+        base::OS::PrintError(" 0x%" V8PRIxPTR, diag_prev[i].ptr());
+      }
+      base::OS::PrintError("\n");
+      base::OS::Abort();
+    }
+    diag_prev[diag_prev_pos] = object;
+    diag_prev_pos = (diag_prev_pos + 1) % 8;
+    if (diag_prev_count < 8) diag_prev_count++;
     // The marking worklist should never contain filler objects.
     CHECK(!IsFreeSpaceOrFiller(object, cage_base));
     DCHECK(IsHeapObject(object));

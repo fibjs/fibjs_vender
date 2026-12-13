@@ -15,6 +15,7 @@
 #include "src/heap/heap-visitor.h"
 #include "src/heap/marking-progress-tracker.h"
 #include "src/heap/marking-state-inl.h"
+#include "src/heap/marking-entry-diag.h"
 #include "src/heap/marking-worklist-inl.h"
 #include "src/heap/marking.h"
 #include "src/heap/pretenuring-handler-inl.h"
@@ -62,6 +63,12 @@ template <typename THeapObjectSlot>
 void MarkingVisitorBase<ConcreteVisitor>::ProcessStrongHeapObject(
     Tagged<HeapObject> host, THeapObjectSlot slot,
     Tagged<HeapObject> heap_object) {
+  if (V8_UNLIKELY(v8_flags.diag_bad_marking_entry) &&
+      DiagIsBadMarkingEntry(heap_object.address())) {
+    const Address cage = heap_->isolate()->cage_base();
+    ReportBadMarkingEntry("visit-pointers", host.address(), slot.address(),
+                          heap_object.ptr(), cage, V8_DIAG_RETURN_ADDRESS());
+  }
   SynchronizePageAccess(heap_object);
   const auto target_worklist =
       MarkingHelper::ShouldMarkObject(heap_, heap_object);

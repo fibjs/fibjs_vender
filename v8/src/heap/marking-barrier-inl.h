@@ -11,6 +11,7 @@
 #include "src/base/logging.h"
 #include "src/heap/heap-layout-inl.h"
 #include "src/heap/incremental-marking.h"
+#include "src/heap/marking-entry-diag.h"
 #include "src/heap/mark-compact-inl.h"
 #include "src/heap/marking.h"
 
@@ -33,6 +34,12 @@ void MarkingBarrier::Write(Tagged<HeapObject> host, TSlot slot,
 
 void MarkingBarrier::MarkValue(Tagged<HeapObject> host,
                                Tagged<HeapObject> value) {
+  if (V8_UNLIKELY(v8_flags.diag_bad_marking_entry) &&
+      DiagIsBadMarkingEntry(value.address())) {
+    const Address cage = heap_->isolate()->cage_base();
+    ReportBadMarkingEntry("write-barrier", host.address(), kNullAddress,
+                          value.ptr(), cage, V8_DIAG_RETURN_ADDRESS());
+  }
   if (HeapLayout::InReadOnlySpace(value)) return;
 
   DCHECK(IsCurrentMarkingBarrier(host));
