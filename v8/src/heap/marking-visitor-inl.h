@@ -611,9 +611,14 @@ size_t MarkingVisitorBase<ConcreteVisitor>::VisitFixedArrayWithProgressTracker(
     VisitPointers(object,
                   Cast<HeapObject>(object)->RawField(static_cast<int>(start)),
                   Cast<HeapObject>(object)->RawField(static_cast<int>(end)));
+    return end - start;
   }
 
-  return end - start;
+  // A right-trimmed large FixedArray keeps the chunk count it had before the
+  // trim, so a later chunk can have start >= end. `end - start` would underflow
+  // to a huge value and be accounted as visited bytes (upstream V8 0d2c51ecc,
+  // "[heap] Fix underflow in VisitFixedArrayWithProgressTracker").
+  return 0;
 }
 
 template <typename ConcreteVisitor>
