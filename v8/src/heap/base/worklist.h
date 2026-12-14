@@ -54,6 +54,13 @@ void DumpWorklistSegmentForDiag(const char* where, const void* segment,
 // Prints the /proc/self/maps line of `addr` plus its file offset.
 void PrintAddressMappingForDiag(const char* tag, const void* addr);
 
+// Guard-page helpers, defined in worklist.cc so that <sys/mman.h> does not leak
+// into every translation unit (its MAP_TYPE macro clashes with an instance type).
+constexpr size_t kGuardedSegmentPageBytes = 4096;
+char* GuardedSegmentMap();
+void GuardedSegmentUnmap(char* base);
+void GuardedSetEntriesReadOnly(void* entries, bool read_only);
+
 #if defined(__clang__) || defined(__GNUC__)
 #define HEAP_BASE_DIAG_RETURN_ADDRESS() (__builtin_return_address(0))
 #else
@@ -87,6 +94,16 @@ V8_EXPORT_PRIVATE void OnListPop(const void* segment, const void* ret);
 
 // Read once at process start; false in a normal build.
 V8_EXPORT_PRIVATE extern bool g_worklist_audit_enabled;
+
+// fibjs-local diagnostic (temporary): enabled by FIBJS_WORKLIST_GUARD. Segments
+// get their entry array on its own page, and the page is made read-only as
+// soon as the segment is published (after that it is only popped, which only
+// writes the index in the header page). A foreign write into a published
+// segment therefore faults inside the writer, which is the only way to learn
+// who overwrites an entry: the x64 CI crash showed a valid entry replaced by
+// 0x00001a1d00000001 - a 4-byte write of 1 (a lock/flag store) into the last
+// slot of a published segment.
+V8_EXPORT_PRIVATE extern bool g_worklist_guard_enabled;
 
 }  // namespace internal
 
@@ -165,6 +182,9 @@ void Worklist<EntryType, MinSegmentSize>::Push(Segment* segment) {
   segment->set_next(top_);
   top_ = segment;
   size_.fetch_add(1, std::memory_order_relaxed);
+  // Published segments are only popped afterwards, so the entries can be made
+  // read-only: any other writer faults instead of corrupting a slot.
+  Segment::SetEntriesReadOnly(segment, true);
 }
 
 template <typename EntryType, uint16_t MinSegmentSize>
@@ -278,6 +298,10 @@ class Worklist<EntryType, MinSegmentSize>::Segment final
     : public internal::SegmentBase {
  public:
   static Segment* Create(uint16_t min_segment_size) {
+    if (V8_UNLIKELY(internal::g_worklist_guard_enabled)) {
+      Segment* guarded = CreateGuarded();
+      if (guarded != nullptr) return guarded;
+    }
     const auto wanted_bytes = MallocSizeForCapacity(min_segment_size);
     v8::base::AllocationResult<char*> result;
     if (WorklistBase::PredictableOrder()) {
@@ -310,7 +334,19 @@ class Worklist<EntryType, MinSegmentSize>::Segment final
     if (V8_UNLIKELY(internal::g_worklist_audit_enabled)) {
       internal::audit::OnDelete(segment, site, HEAP_BASE_DIAG_RETURN_ADDRESS());
     }
+    if (V8_UNLIKELY(internal::g_worklist_guard_enabled)) {
+      DeleteGuarded(segment);
+      return;
+    }
     v8::base::Free(segment);
+  }
+
+  // Make the entry page read-only (published) or writable again.
+  static void SetEntriesReadOnly(Segment* segment, bool read_only) {
+    if (V8_UNLIKELY(internal::g_worklist_guard_enabled)) {
+      internal::GuardedSetEntriesReadOnly(
+          reinterpret_cast<char*>(segment) + sizeof(Segment), read_only);
+    }
   }
 
   V8_INLINE void Push(EntryType entry);
@@ -324,6 +360,25 @@ class Worklist<EntryType, MinSegmentSize>::Segment final
   Segment* next() const { return next_; }
   void set_next(Segment* segment) { next_ = segment; }
  private:
+  static constexpr size_t kGuardBytes = internal::kGuardedSegmentPageBytes;
+  static_assert(sizeof(SegmentBase) <= kGuardBytes,
+                "segment header must fit in the guard page header area");
+
+  static Segment* CreateGuarded() {
+    static_assert(sizeof(Segment) <= kGuardBytes,
+                  "segment header must fit before the entry page");
+    char* base = internal::GuardedSegmentMap();
+    if (base == nullptr) return nullptr;
+    // Place the header so that the first entry starts on the next page.
+    return new (base + kGuardBytes - sizeof(Segment))
+        Segment(kGuardBytes / sizeof(EntryType));
+  }
+
+  static void DeleteGuarded(Segment* segment) {
+    internal::GuardedSegmentUnmap(reinterpret_cast<char*>(segment) -
+                                  (kGuardBytes - sizeof(Segment)));
+  }
+
   static constexpr size_t MallocSizeForCapacity(size_t num_entries) {
     return sizeof(Segment) + sizeof(EntryType) * num_entries;
   }
@@ -358,6 +413,10 @@ void Worklist<EntryType, MinSegmentSize>::Segment::Push(EntryType e) {
                                        HEAP_BASE_DIAG_RETURN_ADDRESS());
   }
   entry(index_++) = e;
+  // A full segment is never pushed into again (the next push publishes it and
+  // continues in a new one), so protect it right away: the window between
+  // filling a segment and publishing it can be long.
+  if (V8_UNLIKELY(index_ == capacity_)) SetEntriesReadOnly(this, true);
 }
 
 template <typename EntryType, uint16_t MinSegmentSize>
@@ -370,8 +429,11 @@ void Worklist<EntryType, MinSegmentSize>::Segment::Pop(EntryType* e) {
     *e = entry(index_);
     // Restore the free-slot canary. Slots at or above index_ must always hold
     // it, which is what makes "push wrote into a clobbered slot" reliable even
-    // after a pop/push cycle reuses the same segment.
-    std::memset(static_cast<void*>(&entry(index_)), 0xA5, sizeof(EntryType));
+    // after a pop/push cycle reuses the same segment. A published segment's
+    // entries are read-only in guard mode, so skip the store there.
+    if (V8_LIKELY(!internal::g_worklist_guard_enabled)) {
+      std::memset(static_cast<void*>(&entry(index_)), 0xA5, sizeof(EntryType));
+    }
     return;
   }
   if (V8_UNLIKELY(index_ == 0 || index_ > capacity_)) {
@@ -386,6 +448,7 @@ void Worklist<EntryType, MinSegmentSize>::Segment::Pop(EntryType* e) {
 template <typename EntryType, uint16_t MinSegmentSize>
 template <typename Callback>
 void Worklist<EntryType, MinSegmentSize>::Segment::Update(Callback callback) {
+  SetEntriesReadOnly(this, false);
   size_t new_index = 0;
   for (size_t i = 0; i < index_; i++) {
     if (callback(entry(i), &entry(new_index))) {
@@ -399,6 +462,7 @@ void Worklist<EntryType, MinSegmentSize>::Segment::Update(Callback callback) {
                 sizeof(EntryType) * (index_ - new_index));
   }
   index_ = new_index;
+  SetEntriesReadOnly(this, true);
 }
 
 template <typename EntryType, uint16_t MinSegmentSize>
@@ -530,6 +594,10 @@ bool Worklist<EntryType, MinSegmentSize>::Local::Pop(EntryType* entry) {
   if (pop_segment_->IsEmpty()) {
     if (!push_segment_->IsEmpty()) {
       std::swap(push_segment_, pop_segment_);
+      // The segment handed to the producer may be a full one that was protected
+      // when it filled up (or a drained stolen one). It is ours again and will
+      // be written, so its entries must be writable.
+      Segment::SetEntriesReadOnly(static_cast<Segment*>(push_segment_), false);
     } else if (!StealPopSegment()) {
       return false;
     }
@@ -601,6 +669,10 @@ bool Worklist<EntryType, MinSegmentSize>::Local::StealPopSegment() {
     }
     DeleteSegment(pop_segment_, "steal");
     pop_segment_ = new_segment;
+    // The segment was protected when it was published; it is exclusively ours
+    // now, and Local::Pop can swap it into the push role once it is drained, so
+    // its entries must be writable again.
+    Segment::SetEntriesReadOnly(new_segment, false);
     return true;
   }
   return false;

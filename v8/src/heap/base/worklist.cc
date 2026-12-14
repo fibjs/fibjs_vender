@@ -9,14 +9,19 @@
 #include <unistd.h>
 #endif
 
+#include <atomic>
+#include <cerrno>
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
-#include <atomic>
 #include <deque>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
+
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
 
 #include "src/base/platform/platform.h"
 
@@ -44,6 +49,72 @@ bool g_worklist_audit_enabled = [] {
   audit::g_worklist_audit_verbose = (value[0] == '2');
   return true;
 }();
+
+bool g_worklist_guard_enabled = [] {
+  const char* value = ::getenv("FIBJS_WORKLIST_GUARD");
+  return value != nullptr && value[0] != '\0' && value[0] != '0';
+}();
+
+std::atomic<uint64_t> g_guard_maps{0};
+std::atomic<uint64_t> g_guard_unmaps{0};
+std::atomic<uint64_t> g_guard_mprotects{0};
+
+char* GuardedSegmentMap() {
+#if defined(__linux__)
+  void* base = mmap(nullptr, 2 * kGuardedSegmentPageBytes,
+                    PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (base == MAP_FAILED) {
+    static int reported = 0;
+    if (reported++ < 3) {
+      v8::base::OS::PrintError("[WL-GUARD] mmap failed, errno=%d\n", errno);
+    }
+    return nullptr;
+  }
+  g_guard_maps.fetch_add(1, std::memory_order_relaxed);
+  return static_cast<char*>(base);
+#else
+  return nullptr;
+#endif
+}
+
+void GuardedSegmentUnmap(char* base) {
+#if defined(__linux__)
+  munmap(base, 2 * kGuardedSegmentPageBytes);
+  g_guard_unmaps.fetch_add(1, std::memory_order_relaxed);
+#else
+  (void)base;
+#endif
+}
+
+void GuardedSetEntriesReadOnly(void* entries, bool read_only) {
+#if defined(__linux__)
+  if ((reinterpret_cast<uintptr_t>(entries) & (kGuardedSegmentPageBytes - 1)) !=
+      0) {
+    static int reported = 0;
+    if (reported++ < 20) {
+      v8::base::OS::PrintError(
+          "[WL-GUARD] entries %p are not page aligned (fallback segment, "
+          "maps=%" PRIu64 " mprotects=%" PRIu64 ")\n",
+          entries, g_guard_maps.load(std::memory_order_relaxed),
+          g_guard_mprotects.load(std::memory_order_relaxed));
+    }
+    return;
+  }
+  if (mprotect(entries, kGuardedSegmentPageBytes,
+               read_only ? PROT_READ : (PROT_READ | PROT_WRITE)) != 0) {
+    static int reported = 0;
+    if (reported++ < 3) {
+      v8::base::OS::PrintError("[WL-GUARD] mprotect(%p, %d) failed, errno=%d\n",
+                               entries, read_only ? 1 : 0, errno);
+    }
+    return;
+  }
+  g_guard_mprotects.fetch_add(1, std::memory_order_relaxed);
+#else
+  (void)entries;
+  (void)read_only;
+#endif
+}
 
 namespace {
 
@@ -121,6 +192,23 @@ struct AuditAtExit {
     if (g_worklist_audit_enabled) std::atexit([] { PrintSummary(); });
   }
 } g_audit_at_exit;
+
+// Same for the guard pages: shows that segments really are mapped per segment
+// and that protection is applied (a large fallback count means mmap ran out).
+struct GuardAtExit {
+  GuardAtExit() {
+    if (g_worklist_guard_enabled) {
+      std::atexit([] {
+        v8::base::OS::PrintError(
+            "[WL-GUARD] maps=%" PRIu64 " unmaps=%" PRIu64 " mprotects=%" PRIu64
+            "\n",
+            g_guard_maps.load(std::memory_order_relaxed),
+            g_guard_unmaps.load(std::memory_order_relaxed),
+            g_guard_mprotects.load(std::memory_order_relaxed));
+      });
+    }
+  }
+} g_guard_at_exit;
 
 // A word that can not be a tagged heap pointer: it points below the first page,
 // its untagged address is 4 GiB aligned (the crash values 0x188d00000001 /
