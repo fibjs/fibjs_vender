@@ -12,6 +12,7 @@
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
+#include <atomic>
 #include <deque>
 #include <mutex>
 #include <unordered_map>
@@ -104,9 +105,14 @@ void PrintSummary() {
       s.anomalies);
 }
 
-void MaybeSummary(uint64_t ops) {
-  if ((ops & ((uint64_t{1} << 18) - 1)) == 0) PrintSummary();
-}
+// Sampling interval for the (locked) liveness checks on the hot push/pop path.
+// Every operation still gets the lock-free index and canary checks; the
+// registry lookup is what needs the mutex, and a global mutex inside the GC
+// serializes the markers badly (a 39M-push addons run went from ~1s to ~15s
+// with a lock every 64 operations, and the CI suite from minutes to 90s in a
+// single test). Locking every 1024th operation keeps the audit affordable.
+constexpr uint64_t kHotSampleInterval = 1024;
+std::atomic<uint64_t> g_hot_ops{0};
 
 // Prints the counters once at normal process exit, so an ordinary local run
 // always leaves a worklist audit trail even when nothing goes wrong.
@@ -160,6 +166,9 @@ void OnCreate(const void* segment, size_t capacity, size_t entries_bytes,
     v8::base::OS::PrintError("[WL-AUDIT] create seg=%p cap=%zu bytes=%zu\n",
                              segment, capacity, entries_bytes);
   }
+  // Create/delete/publish/steal are rare compared to push/pop, so the periodic
+  // coverage summary is driven from here (a crash keeps the earlier lines).
+  if ((s.creates & 0xFFFF) == 0) PrintSummary();
 }
 
 void OnDelete(const void* segment, const char* site, const void* ret) {
@@ -208,19 +217,16 @@ void OnPush(const void* segment, const void* entry_addr, size_t index,
     std::lock_guard<std::mutex> lock(s.mu);
     s.anomalies++;
     PrintAnomaly("push-slot-clobbered", segment, capacity, index, word, ret);
-    MaybeSummary(s.pushes + s.pops);
+    PrintSummary();
     return;
   }
   // Sampling keeps the auditor affordable for full-suite runs; index and canary
   // checks above are unconditional and cheap.
   static thread_local uint32_t sampled = 0;
-  if ((++sampled & 63u) != 0) {
-    std::lock_guard<std::mutex> lock(s.mu);
-    s.pushes++;
-    return;
-  }
+  if ((++sampled & (kHotSampleInterval - 1)) != 0) return;
+  g_hot_ops.fetch_add(kHotSampleInterval, std::memory_order_relaxed);
   std::lock_guard<std::mutex> lock(s.mu);
-  s.pushes++;
+  s.pushes += kHotSampleInterval;
   if (s.dead.count(segment) != 0) {
     s.anomalies++;
     PrintAnomaly("push-after-free", segment, capacity, index, word, ret);
@@ -228,7 +234,6 @@ void OnPush(const void* segment, const void* entry_addr, size_t index,
     s.anomalies++;
     PrintAnomaly("push-unknown", segment, capacity, index, word, ret);
   }
-  MaybeSummary(s.pushes + s.pops);
 }
 
 void OnPop(const void* segment, const void* entry_addr, size_t index,
@@ -252,17 +257,14 @@ void OnPop(const void* segment, const void* entry_addr, size_t index,
     } else {
       PrintAnomaly("pop-bad-word", segment, capacity, index, word, ret);
     }
-    MaybeSummary(s.pushes + s.pops);
+    PrintSummary();
     return;
   }
   static thread_local uint32_t sampled = 0;
-  if ((++sampled & 63u) != 0) {
-    std::lock_guard<std::mutex> lock(s.mu);
-    s.pops++;
-    return;
-  }
+  if ((++sampled & (kHotSampleInterval - 1)) != 0) return;
+  g_hot_ops.fetch_add(kHotSampleInterval, std::memory_order_relaxed);
   std::lock_guard<std::mutex> lock(s.mu);
-  s.pops++;
+  s.pops += kHotSampleInterval;
   if (s.dead.count(segment) != 0) {
     s.anomalies++;
     PrintAnomaly("pop-after-free", segment, capacity, index, word, ret);
@@ -270,7 +272,6 @@ void OnPop(const void* segment, const void* entry_addr, size_t index,
     s.anomalies++;
     PrintAnomaly("pop-unknown", segment, capacity, index, word, ret);
   }
-  MaybeSummary(s.pushes + s.pops);
 }
 
 void OnListPush(const void* segment, const void* ret) {
