@@ -55,6 +55,19 @@ bool g_worklist_guard_enabled = [] {
   return value != nullptr && value[0] != '\0' && value[0] != '0';
 }();
 
+// The fallback notice is expected once per process (a long-lived worklist
+// segment created before the environment is read) and the suite asserts an
+// empty stderr in its CLI help tests, so keep it opt-in. mmap/mprotect
+// failures are different: they mean the guard is not protecting anything, so
+// they are always reported.
+static bool GuardVerbose() {
+  static const bool verbose = [] {
+    const char* value = ::getenv("FIBJS_WORKLIST_GUARD_VERBOSE");
+    return value != nullptr && value[0] != '\0' && value[0] != '0';
+  }();
+  return verbose;
+}
+
 std::atomic<uint64_t> g_guard_maps{0};
 std::atomic<uint64_t> g_guard_unmaps{0};
 std::atomic<uint64_t> g_guard_mprotects{0};
@@ -91,7 +104,7 @@ void GuardedSetEntriesReadOnly(void* entries, bool read_only) {
   if ((reinterpret_cast<uintptr_t>(entries) & (kGuardedSegmentPageBytes - 1)) !=
       0) {
     static int reported = 0;
-    if (reported++ < 20) {
+    if (GuardVerbose() && reported++ < 20) {
       v8::base::OS::PrintError(
           "[WL-GUARD] entries %p are not page aligned (fallback segment, "
           "maps=%" PRIu64 " mprotects=%" PRIu64 ")\n",
@@ -197,7 +210,7 @@ struct AuditAtExit {
 // and that protection is applied (a large fallback count means mmap ran out).
 struct GuardAtExit {
   GuardAtExit() {
-    if (g_worklist_guard_enabled) {
+    if (g_worklist_guard_enabled && GuardVerbose()) {
       std::atexit([] {
         v8::base::OS::PrintError(
             "[WL-GUARD] maps=%" PRIu64 " unmaps=%" PRIu64 " mprotects=%" PRIu64
