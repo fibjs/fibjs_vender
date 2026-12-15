@@ -23,6 +23,22 @@ FUNC(ctx_setcontext)
 	ld ra, REG_OFFSET(REG_RA)(t0)
 	ld sp, REG_OFFSET(REG_SP)(t0)
 
+	/* restore callee-saved FP registers and fcsr */
+	fld fs0, FP_REG_OFFSET(8)(t0)
+	fld fs1, FP_REG_OFFSET(9)(t0)
+	fld fs2, FP_REG_OFFSET(18)(t0)
+	fld fs3, FP_REG_OFFSET(19)(t0)
+	fld fs4, FP_REG_OFFSET(20)(t0)
+	fld fs5, FP_REG_OFFSET(21)(t0)
+	fld fs6, FP_REG_OFFSET(22)(t0)
+	fld fs7, FP_REG_OFFSET(23)(t0)
+	fld fs8, FP_REG_OFFSET(24)(t0)
+	fld fs9, FP_REG_OFFSET(25)(t0)
+	fld fs10, FP_REG_OFFSET(26)(t0)
+	fld fs11, FP_REG_OFFSET(27)(t0)
+	lw t2, MCONTEXT_FCSR(t0)
+	fscsr t2
+
 	/* first saved register block */
 	ld s0, REG_OFFSET(REG_S0)(t0)
 	ld s1, REG_OFFSET(REG_S1)(t0)

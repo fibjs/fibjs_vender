@@ -26,7 +26,13 @@ FUNC(ctx_getcontext)
 	.fpu	vfp
 	add	r1, r0, #VFP_D8_OFFSET
 	vstmia	r1, {d8-d15}
+	vmrs	r2, fpscr
+	str	r2, [r0, #FPSCR_OFFSET]
 	.fpu	softvfp
+
+	/* getcontext returns 0, and a resumed context starts with r0 = 0 */
+	mov	r2, #0
+	str	r2, [r0, #REG_OFFSET(0)]
 
 	/* return 0 */
 	mov	r0, #0

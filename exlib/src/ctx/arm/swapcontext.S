@@ -22,13 +22,21 @@ FUNC(ctx_swapcontext)
 	str	r13, [r0,#REG_OFFSET(13)]
 	str	r14, [r0,#REG_OFFSET(15)]
 
-	/* if vfp in use, save and restore d8-d15 */
+	/* if vfp in use, save and restore d8-d15 and FPSCR */
 	.fpu	vfp
 	add	r2, r0, #VFP_D8_OFFSET
 	vstmia	r2, {d8-d15}
+	vmrs	r2, fpscr
+	str	r2, [r0, #FPSCR_OFFSET]
+
+	/* swapcontext returns 0 when this context is resumed */
+	mov	r2, #0
+	str	r2, [r0, #REG_OFFSET(0)]
 
 	add	r14, r1, #VFP_D8_OFFSET
 	vldmia	r14, {d8-d15}
+	ldr	r2, [r1, #FPSCR_OFFSET]
+	vmsr	fpscr, r2
 	.fpu	softvfp
 
 	/* load new registers from the second ucontext structure */

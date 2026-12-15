@@ -28,7 +28,7 @@ FUNC(ctx_swapcontext)
 	sd s1, REG_OFFSET(REG_S1)(a0)
 
 	/* return register block */
-	sd a0, REG_OFFSET(REG_A0)(a0)
+	sd zero, REG_OFFSET(REG_A0)(a0)
 	sd a1, REG_OFFSET(REG_A1)(a0)
 
 	/* second saved register block */
@@ -43,10 +43,42 @@ FUNC(ctx_swapcontext)
 	sd s10, REG_OFFSET(REG_S10)(a0)
 	sd s11, REG_OFFSET(REG_S11)(a0)
 
+	/* save callee-saved FP registers and fcsr */
+	fsd fs0, FP_REG_OFFSET(8)(a0)
+	fsd fs1, FP_REG_OFFSET(9)(a0)
+	fsd fs2, FP_REG_OFFSET(18)(a0)
+	fsd fs3, FP_REG_OFFSET(19)(a0)
+	fsd fs4, FP_REG_OFFSET(20)(a0)
+	fsd fs5, FP_REG_OFFSET(21)(a0)
+	fsd fs6, FP_REG_OFFSET(22)(a0)
+	fsd fs7, FP_REG_OFFSET(23)(a0)
+	fsd fs8, FP_REG_OFFSET(24)(a0)
+	fsd fs9, FP_REG_OFFSET(25)(a0)
+	fsd fs10, FP_REG_OFFSET(26)(a0)
+	fsd fs11, FP_REG_OFFSET(27)(a0)
+	frcsr t2
+	sw t2, MCONTEXT_FCSR(a0)
+
 	/* restore the other context from $t0. */
 	ld t1, REG_OFFSET(REG_PC)(t0)
 	ld ra, REG_OFFSET(REG_RA)(t0)
 	ld sp, REG_OFFSET(REG_SP)(t0)
+
+	/* restore callee-saved FP registers and fcsr */
+	fld fs0, FP_REG_OFFSET(8)(t0)
+	fld fs1, FP_REG_OFFSET(9)(t0)
+	fld fs2, FP_REG_OFFSET(18)(t0)
+	fld fs3, FP_REG_OFFSET(19)(t0)
+	fld fs4, FP_REG_OFFSET(20)(t0)
+	fld fs5, FP_REG_OFFSET(21)(t0)
+	fld fs6, FP_REG_OFFSET(22)(t0)
+	fld fs7, FP_REG_OFFSET(23)(t0)
+	fld fs8, FP_REG_OFFSET(24)(t0)
+	fld fs9, FP_REG_OFFSET(25)(t0)
+	fld fs10, FP_REG_OFFSET(26)(t0)
+	fld fs11, FP_REG_OFFSET(27)(t0)
+	lw t2, MCONTEXT_FCSR(t0)
+	fscsr t2
 
 	/* first saved register block */
 	ld s0, REG_OFFSET(REG_S0)(t0)

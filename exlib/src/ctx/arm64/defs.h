@@ -9,6 +9,9 @@
 #define PC_OFFSET 448
 #define PSTATE_OFFSET 456
 #define FPSIMD_CONTEXT_OFFSET 472
+/* Saved in the tail of mcontext.__reserved, after the q8-q15 block (272 bytes). */
+#define FPCR_OFFSET (FPSIMD_CONTEXT_OFFSET + 272)
+#define FPSR_OFFSET (FPCR_OFFSET + 8)
 
 #ifndef FPSIMD_MAGIC
 #define FPSIMD_MAGIC 0x46508001

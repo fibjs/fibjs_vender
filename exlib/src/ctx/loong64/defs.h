@@ -51,6 +51,7 @@
 
 /* offset to __fpregs in ucontext_t */
 #define MCONTEXT_FPREGS (312)
+#define MCONTEXT_FCSR (MCONTEXT_FPREGS + 8 * FP_REG_SZ)
 
 /* offset to PC in ucontext_t */
 #define MCONTEXT_PC (40)

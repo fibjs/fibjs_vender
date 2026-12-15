@@ -43,6 +43,10 @@ FUNC(ctx_getcontext)
 	leaq	8(%rsp), %rcx
 	movq	%rcx, REG_OFFSET(REG_RSP)(%rdi)
 
+	/* save the floating-point control registers */
+	fnstcw	FPCW_OFFSET(%rdi)
+	stmxcsr	MXCSR_OFFSET(%rdi)
+
 	/* we're all done here, return 0 */
 	xorl	%eax, %eax
 	ret

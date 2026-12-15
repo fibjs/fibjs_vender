@@ -25,7 +25,7 @@ FUNC(ctx_getcontext)
 	sd s1, REG_OFFSET(REG_S1)(a0)
 
 	/* return register block */
-	sd a0, REG_OFFSET(REG_A0)(a0)
+	sd zero, REG_OFFSET(REG_A0)(a0)
 	sd a1, REG_OFFSET(REG_A1)(a0)
 
 	/* second saved register block */
@@ -40,6 +40,23 @@ FUNC(ctx_getcontext)
 	sd s10, REG_OFFSET(REG_S10)(a0)
 	sd s11, REG_OFFSET(REG_S11)(a0)
 
-	/* done saving, return */
+	/* save callee-saved FP registers and fcsr */
+	fsd fs0, FP_REG_OFFSET(8)(a0)
+	fsd fs1, FP_REG_OFFSET(9)(a0)
+	fsd fs2, FP_REG_OFFSET(18)(a0)
+	fsd fs3, FP_REG_OFFSET(19)(a0)
+	fsd fs4, FP_REG_OFFSET(20)(a0)
+	fsd fs5, FP_REG_OFFSET(21)(a0)
+	fsd fs6, FP_REG_OFFSET(22)(a0)
+	fsd fs7, FP_REG_OFFSET(23)(a0)
+	fsd fs8, FP_REG_OFFSET(24)(a0)
+	fsd fs9, FP_REG_OFFSET(25)(a0)
+	fsd fs10, FP_REG_OFFSET(26)(a0)
+	fsd fs11, FP_REG_OFFSET(27)(a0)
+	frcsr t0
+	sw t0, MCONTEXT_FCSR(a0)
+
+	/* done saving, return 0 */
+	mv a0, zero
 	ret
 END(ctx_getcontext)

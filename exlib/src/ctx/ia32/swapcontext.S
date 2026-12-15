@@ -44,6 +44,10 @@ FUNC(ctx_swapcontext)
 	movw	%fs, %cx
 	movl	%ecx, REG_OFFSET(REG_FS)(%eax)
 
+	/* save the floating-point control registers */
+	fnstcw	FPCW_OFFSET(%eax)
+	stmxcsr	MXCSR_OFFSET(%eax)
+
 	/* load address of the ucontext structure */
 	movl	8(%esp), %eax
 
@@ -59,6 +63,10 @@ FUNC(ctx_swapcontext)
 
 	/* push the return address onto the stack */
 	pushl	%ecx
+
+	/* restore the floating-point control registers */
+	fldcw	FPCW_OFFSET(%eax)
+	ldmxcsr	MXCSR_OFFSET(%eax)
 
 	/* set all of the registers */
 	movl	REG_OFFSET(REG_EBX)(%eax), %ebx

@@ -96,6 +96,11 @@
 
 #define REG_SZ (8)
 
+/* FPU control state (x87 FCW + SSE MXCSR) lives in mcontext.__reserved1. */
+#define MCONTEXT_FPU (MCONTEXT_GREGS + 23 * REG_SZ + REG_SZ)
+#define FPCW_OFFSET (MCONTEXT_FPU)
+#define MXCSR_OFFSET (MCONTEXT_FPU + 4)
+
 #define FETCH_LINKPTR(dest) \
     asm("movq (%%rbx), %0"  \
         : "=r"((dest)));

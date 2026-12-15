@@ -32,6 +32,10 @@ FUNC(ctx_setcontext)
 	/* push the return address onto the stack */
 	pushl	%ecx
 
+	/* restore the floating-point control registers */
+	fldcw	FPCW_OFFSET(%eax)
+	ldmxcsr	MXCSR_OFFSET(%eax)
+
 	/* set all of the registers */
 	movl	REG_OFFSET(REG_EBX)(%eax), %ebx
 	movl	REG_OFFSET(REG_ECX)(%eax), %ecx

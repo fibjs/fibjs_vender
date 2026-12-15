@@ -55,6 +55,12 @@ PROC_NAME(ctx_swapcontext):
 	stp q12, q13, [x2, #208]
 	stp q14, q15, [x2, #240]
 
+	/* save the floating-point control and status registers */
+	mrs	x2, fpcr
+	str	x2, [x0, #FPCR_OFFSET]
+	mrs	x2, fpsr
+	str	x2, [x0, #FPSR_OFFSET]
+
 	/* context to swap to is in x1 so... we move to x0 and call setcontext */
 	/* store our link register in x28 */
 	mov	x28, x30

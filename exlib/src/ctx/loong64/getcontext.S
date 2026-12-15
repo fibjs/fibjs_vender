@@ -37,6 +37,13 @@ FUNC(ctx_getcontext)
 	fst.d	$fs6, $a0, FP_REG_OFFSET(6)
 	fst.d	$fs7, $a0, FP_REG_OFFSET(7)
 
+	movfcsr2gr $t0, $fcsr0
+	st.w	$t0, $a0, MCONTEXT_FCSR
+
+	/* getcontext returns 0; a resumed context starts with $a0 = 0 */
+	st.d	$zero, $a0, REG_OFFSET(4)
+	move	$a0, $zero
+
 	POP_FRAME(ctx_getcontext)
 
 	jr	$ra

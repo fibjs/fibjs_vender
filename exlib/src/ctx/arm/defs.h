@@ -4,6 +4,7 @@
 #define MCONTEXT_GREGS (32)
 #define VFP_MAGIC_OFFSET (232)
 #define VFP_D8_OFFSET (304)
+#define FPSCR_OFFSET (VFP_D8_OFFSET + 64)
 
 #define TYPE(__proc) .type __proc, % function;
 

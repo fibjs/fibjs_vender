@@ -2,6 +2,9 @@
 
 #define REG_SZ (8)
 #define MCONTEXT_GREGS (176)
+#define FP_REG_SZ (8)
+#define MCONTEXT_FPREGS (MCONTEXT_GREGS + 32 * 8)
+#define MCONTEXT_FCSR (MCONTEXT_FPREGS + 32 * FP_REG_SZ)
 
 /* program counter is saved in x0 as well as x1, similar to mips */
 #ifndef REG_PC

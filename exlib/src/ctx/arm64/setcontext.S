@@ -47,6 +47,13 @@ l1:
 l2:
 #endif
 
+	/* restore the floating-point control and status registers */
+	ldr	x2, [x0, #FPCR_OFFSET]
+	msr	fpcr, x2
+	ldr	x2, [x0, #FPSR_OFFSET]
+	msr	fpsr, x2
+	isb
+
 	ldp	x18, x19, [x0, #REG_OFFSET(18)]
 	ldp	x20, x21, [x0, #REG_OFFSET(20)]
 	ldp	x22, x23, [x0, #REG_OFFSET(22)]

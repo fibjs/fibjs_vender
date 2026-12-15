@@ -48,6 +48,18 @@ FUNC(ctx_setcontext)
 	ld	$ra, REG_OFFSET(31)($v0)
 	ld	$t9, (MCONTEXT_PC)($v0)
 
+	/* Restore the callee-saved FP registers and FCSR. */
+	lw	$t0, (MCONTEXT_FPC_CSR)($v0)
+	ctc1	$t0, $31
+	ldc1	$f24, FP_REG_OFFSET(24)($v0)
+	ldc1	$f25, FP_REG_OFFSET(25)($v0)
+	ldc1	$f26, FP_REG_OFFSET(26)($v0)
+	ldc1	$f27, FP_REG_OFFSET(27)($v0)
+	ldc1	$f28, FP_REG_OFFSET(28)($v0)
+	ldc1	$f29, FP_REG_OFFSET(29)($v0)
+	ldc1	$f30, FP_REG_OFFSET(30)($v0)
+	ldc1	$f31, FP_REG_OFFSET(31)($v0)
+
 	move	$v0, $zero
 	jr	$t9
 

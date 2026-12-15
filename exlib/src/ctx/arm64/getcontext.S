@@ -20,10 +20,9 @@ ALIAS(__getcontext, ctx_getcontext)
 	TYPE(ctx_getcontext)
 	ENT(ctx_getcontext)
 PROC_NAME(ctx_getcontext):
+	/* save GPRs; x0 is the return value on resume, so store 0 there */
 	str	xzr, [x0, #REG_OFFSET(0)]
-
-	/* save GPRs */
-	stp	x0, x1,   [x0, #REG_OFFSET(0)]
+	str	x1, [x0, #REG_OFFSET(1)]
 	stp	x2, x3,   [x0, #REG_OFFSET(2)]
 	stp	x4, x5,   [x0, #REG_OFFSET(4)]
 	stp	x6, x7,   [x0, #REG_OFFSET(6)]
@@ -55,6 +54,12 @@ PROC_NAME(ctx_getcontext):
 	stp q10, q11, [x2, #176]
 	stp q12, q13, [x2, #208]
 	stp q14, q15, [x2, #240]
+
+	/* save the floating-point control and status registers */
+	mrs	x2, fpcr
+	str	x2, [x0, #FPCR_OFFSET]
+	mrs	x2, fpsr
+	str	x2, [x0, #FPSR_OFFSET]
 
 #ifdef __APPLE__
     mov x8, #68719411200

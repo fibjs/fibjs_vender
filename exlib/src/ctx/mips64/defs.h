@@ -1,6 +1,7 @@
 #pragma once
 
 #define REG_SZ (8)
+#define FP_REG_SZ (8)
 
 #define REG_R0 (0)
 #define REG_R1 (1)
@@ -52,6 +53,12 @@
 
 /* offset to mc_gregs in ucontext_t */
 #define MCONTEXT_GREGS (40)
+
+/* offset to mc_fpregs in ucontext_t */
+#define MCONTEXT_FPREGS (MCONTEXT_GREGS + 256)
+
+/* offset to FCSR (fpc_csr) in ucontext_t */
+#define MCONTEXT_FPC_CSR (MCONTEXT_GREGS + 584)
 
 /* offset to PC in ucontext_t */
 #define MCONTEXT_PC (MCONTEXT_GREGS + 576)

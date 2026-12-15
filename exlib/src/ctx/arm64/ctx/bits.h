@@ -9,7 +9,7 @@ typedef struct {
     unsigned int fpcr;
 } ctx_fpregset_t;
 
-typedef struct sigcontext {
+typedef struct ctx_mcontext {
     unsigned long fault_address;
     unsigned long regs[32];
     unsigned long sp, pc, pstate;

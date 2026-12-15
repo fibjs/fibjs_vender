@@ -44,6 +44,10 @@ FUNC(ctx_getcontext)
 	movw	%fs, %cx
 	movl	%ecx, REG_OFFSET(REG_FS)(%eax)
 
+	/* save the floating-point control registers */
+	fnstcw	FPCW_OFFSET(%eax)
+	stmxcsr	MXCSR_OFFSET(%eax)
+
 	/* we're all done here, return 0 */
 	xorl	%eax, %eax
 	ret

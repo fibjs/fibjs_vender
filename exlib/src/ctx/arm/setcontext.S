@@ -16,10 +16,12 @@ ALIAS(setcontext, ctx_setcontext)
 ALIAS(__setcontext, ctx_setcontext)
 
 FUNC(ctx_setcontext)
-	/* if vfp in use, restore d8-d15 from uc_regspace */
+	/* if vfp in use, restore d8-d15 and FPSCR from uc_regspace */
 	.fpu	vfp
 	add	r14, r0, #VFP_D8_OFFSET
 	vldmia	r14, {d8-d15}
+	ldr	r2, [r0, #FPSCR_OFFSET]
+	vmsr	fpscr, r2
 	.fpu 	softvfp
 
 	/* copy all of the current registers into the ucontext structure */

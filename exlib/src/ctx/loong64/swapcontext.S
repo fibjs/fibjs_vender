@@ -16,7 +16,7 @@ FUNC(ctx_swapcontext)
 	PUSH_FRAME(ctx_swapcontext)
 
 	/* set registers */
-	st.d	$a0, $t5, REG_OFFSET(4)
+	st.d	$zero, $t5, REG_OFFSET(4)
 	st.d	$a1, $t5, REG_OFFSET(5)
 	st.d	$a2, $t5, REG_OFFSET(6)
 	st.d	$a3, $t5, REG_OFFSET(7)
@@ -51,6 +51,8 @@ FUNC(ctx_swapcontext)
 	fst.d	$fs5, $t5, FP_REG_OFFSET(5)
 	fst.d	$fs6, $t5, FP_REG_OFFSET(6)
 	fst.d	$fs7, $t5, FP_REG_OFFSET(7)
+	movfcsr2gr $t0, $fcsr0
+	st.w	$t0, $t5, MCONTEXT_FCSR
 
 	/* copy new context address in $a1 to stack */
 	st.d	$a1, $sp, A1_OFFSET
@@ -66,6 +68,8 @@ FUNC(ctx_swapcontext)
 	fld.d	$fs5, $t4, FP_REG_OFFSET(5)
 	fld.d	$fs6, $t4, FP_REG_OFFSET(6)
 	fld.d	$fs7, $t4, FP_REG_OFFSET(7)
+	ld.w	$t0, $t4, MCONTEXT_FCSR
+	movgr2fcsr $fcsr0, $t0
 
 	/* load the registers */
 	ld.d	$a0, $t4, REG_OFFSET(4)

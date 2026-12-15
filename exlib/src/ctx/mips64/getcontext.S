@@ -41,7 +41,20 @@ FUNC(ctx_getcontext)
 	sd	$ra, REG_OFFSET(31)($a0)
 	sd	$ra, (MCONTEXT_PC)($a0)
 
+	/* The FP registers f24-f31 are callee-saved in the N64 ABI. */
+	cfc1	$t0, $31
+	sw	$t0, (MCONTEXT_FPC_CSR)($a0)
+	sdc1	$f24, FP_REG_OFFSET(24)($a0)
+	sdc1	$f25, FP_REG_OFFSET(25)($a0)
+	sdc1	$f26, FP_REG_OFFSET(26)($a0)
+	sdc1	$f27, FP_REG_OFFSET(27)($a0)
+	sdc1	$f28, FP_REG_OFFSET(28)($a0)
+	sdc1	$f29, FP_REG_OFFSET(29)($a0)
+	sdc1	$f30, FP_REG_OFFSET(30)($a0)
+	sdc1	$f31, FP_REG_OFFSET(31)($a0)
+
 	POP_FRAME(ctx_getcontext)
 
+	move	$v0, $zero
 	jr	$ra
 END(ctx_getcontext)

@@ -18,6 +18,8 @@ FUNC(ctx_setcontext)
 	fld.d	$fs5, $t5, FP_REG_OFFSET(5)
 	fld.d	$fs6, $t5, FP_REG_OFFSET(6)
 	fld.d	$fs7, $t5, FP_REG_OFFSET(7)
+	ld.w	$t0, $t5, MCONTEXT_FCSR
+	movgr2fcsr $fcsr0, $t0
 
 	/* load the registers */
 	ld.d	$a0, $t5, REG_OFFSET(4)

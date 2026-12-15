@@ -7,3 +7,14 @@ project(${lib_name}_test)
 set(test_libs gtest)
 
 include(../../build_tools/cmake/LibraryTest.cmake)
+
+if(NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
+    if(BUILD_ARCH STREQUAL "loong64ow")
+        set(ctx_arch loong64)
+    else()
+        set(ctx_arch ${BUILD_ARCH})
+    endif()
+    target_include_directories(${lib_name}_test PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src/ctx/${ctx_arch}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../src/ctx/common")
+endif()

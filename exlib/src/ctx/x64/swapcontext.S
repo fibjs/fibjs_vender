@@ -44,6 +44,10 @@ FUNC(ctx_swapcontext)
 	leaq	8(%rsp), %rcx
 	movq	%rcx, REG_OFFSET(REG_RSP)(%rdi)
 
+	/* save the floating-point control registers */
+	fnstcw	FPCW_OFFSET(%rdi)
+	stmxcsr	MXCSR_OFFSET(%rdi)
+
 	/* set all of the registers to their new states, stored in the second
 	   ucontext structure */	
 	movq	REG_OFFSET(REG_R8)(%rsi), %r8
@@ -65,6 +69,10 @@ FUNC(ctx_swapcontext)
 	/* set the jump target by pushing it to the stack.
 	   ret will pop the new %rip from the stack, causing us to jump there. */
 	pushq	REG_OFFSET(REG_RIP)(%rsi)
+
+	/* restore the floating-point control registers */
+	fldcw	FPCW_OFFSET(%rsi)
+	ldmxcsr	MXCSR_OFFSET(%rsi)
 
 	/* finally, set %rsi correctly since we do not need it anymore. */
 	movq	REG_OFFSET(REG_RSI)(%rsi), %rsi

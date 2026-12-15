@@ -37,6 +37,10 @@ FUNC(ctx_setcontext)
 	   ret will pop the new %rip from the stack, causing us to jump there. */
 	pushq	REG_OFFSET(REG_RIP)(%rdi)
 
+	/* restore the floating-point control registers */
+	fldcw	FPCW_OFFSET(%rdi)
+	ldmxcsr	MXCSR_OFFSET(%rdi)
+
 	/* finally, set %rdi correctly. */
 	movq	REG_OFFSET(REG_RDI)(%rdi), %rdi
 

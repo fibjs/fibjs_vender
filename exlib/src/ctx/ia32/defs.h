@@ -56,6 +56,11 @@
 
 #define MCONTEXT_GREGS (20)
 
+/* FPU control state (x87 FCW + SSE MXCSR) lives in the oldmask/cr2 slots. */
+#define MCONTEXT_FPU (MCONTEXT_GREGS + 19 * REG_SZ + REG_SZ)
+#define FPCW_OFFSET (MCONTEXT_FPU)
+#define MXCSR_OFFSET (MCONTEXT_FPU + 4)
+
 #define FETCH_LINKPTR(dest)          \
     asm("movl (%%esp, %%ebx, 4), %0" \
         : "=r"((dest)));
