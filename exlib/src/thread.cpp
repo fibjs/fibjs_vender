@@ -134,10 +134,11 @@ void OSThread::suspend()
 // microseconds even when the handoff is only a few hundred nanoseconds away.
 //
 // When the caller says this unit is the next one to run, poll the wakeup flag
-// first.  resume() posts *before* it publishes the flag, so a flag that is seen
-// is a permit that is already there: the semaphore wait below then takes its
-// user space fast path without blocking.  The flag is only an optimisation; a
-// missed one just falls through to the normal blocking wait.
+// first.  resume() publishes the flag before it posts the permit, so a flag
+// that is seen can be observed a few instructions before the permit lands: the
+// semaphore wait below then parks once and the in-flight post wakes it.  The
+// flag is only an optimisation; a missed one just falls through to the normal
+// blocking wait.
 void OSThread::suspend(spinlock& lock, bool spin)
 {
     lock.unlock();
@@ -162,8 +163,15 @@ void OSThread::suspend(spinlock& lock)
 
 void OSThread::resume()
 {
-    m_sem.Post();
+    // Publish the wakeup flag before releasing the semaphore.  Once the permit
+    // is posted the woken unit can run to completion and destroy itself (a
+    // pool worker retiring on timeout does exactly that), so touching
+    // `m_wakeup` after the post is a store into a freed block: the x64 CI heap
+    // corruption was this store landing on a glibc chunk that had already been
+    // recycled into a V8 marking worklist segment.  With the flag written
+    // first the target is still parked when the flag is touched.
     m_wakeup.store(1, std::memory_order_release);
+    m_sem.Post();
 }
 
 void OSThread::yield()
