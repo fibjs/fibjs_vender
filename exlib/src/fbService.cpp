@@ -207,8 +207,16 @@ static void _fiber_proc(void* param)
                 desc.stack_id = prev.stack_id;
             if (prev.kind != StackDescriptor::Kind::kUnknown)
                 desc.kind = prev.kind;
+#ifdef _WIN32
+            else
+                desc.kind = StackDescriptor::Kind::kFiberWin32;
+#endif
             if (prev.control_block)
                 desc.control_block = prev.control_block;
+            else if (fb->m_ctx)
+                // delete_fiber() unregisters by context handle: without this
+                // the captured entry could never be removed on teardown.
+                desc.control_block = fb->m_ctx;
             desc.debug_name = prev.debug_name ? prev.debug_name : fb->name();
 
             fb->set_stack_desc(desc);

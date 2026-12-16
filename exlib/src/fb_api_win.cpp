@@ -30,19 +30,20 @@ void* convert_fiber(void* param)
 void* create_fiber_named(size_t stacksize, fiber_func proc, void* param,
     const char* name, StackDescriptor* desc)
 {
-    void* fiber;
+    void* fiber = CreateFiber(stacksize, (LPFIBER_START_ROUTINE)proc, param);
+
+    if (!fiber) {
+        if (desc)
+            memset(desc, 0, sizeof(*desc));
+        return NULL;
+    }
 
     if (desc) {
         memset(desc, 0, sizeof(*desc));
         desc->kind = StackDescriptor::Kind::kFiberWin32;
         desc->stack_id = stack_next_id();
         desc->debug_name = name;
-    }
-
-    fiber = CreateFiber(stacksize, (LPFIBER_START_ROUTINE)proc, param);
-
-    if (desc) {
-        // Bounds are filled in by stack_capture_current() once the fiber runs.
+        // Bounds are filled in by _fiber_proc() once the fiber runs.
         desc->control_block = fiber;
         stack_register(*desc);
     }

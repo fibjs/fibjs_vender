@@ -148,9 +148,20 @@ bool stack_layout_for(size_t stacksize, size_t control_bytes, StackLayout& out)
 
 // ---- registry ----------------------------------------------------------
 
+// Registration sequence: stack_unregister() fills holes by swapping the last
+// element into the removed slot, so the vector is not kept in registration
+// order.  A lookup that reuses a released address range has to resolve to the
+// freshest owner, which is tracked explicitly instead of relying on vector
+// position.
+struct StackRegistryEntry {
+    StackDescriptor desc;
+    uint64_t seq;
+};
+
 struct StackRegistry {
-    std::vector<StackDescriptor> stacks;
+    std::vector<StackRegistryEntry> stacks;
     spinlock lock;
+    uint64_t next_seq = 0;
     size_t dropped = 0;
     size_t high_water = 0;
 };
@@ -185,9 +196,13 @@ void stack_delete_fiber(void* ctx)
 void stack_register(const StackDescriptor& desc)
 {
     s_registry.lock.lock();
-    if (s_registry.stacks.size() < 65536)
-        s_registry.stacks.push_back(desc);
-    else
+    if (s_registry.stacks.size() < 65536) {
+        StackRegistryEntry entry;
+
+        entry.desc = desc;
+        entry.seq = ++s_registry.next_seq;
+        s_registry.stacks.push_back(entry);
+    } else
         s_registry.dropped++;
     if (s_registry.stacks.size() > s_registry.high_water)
         s_registry.high_water = s_registry.stacks.size();
@@ -196,13 +211,18 @@ void stack_register(const StackDescriptor& desc)
 
 void stack_unregister(void* control_block)
 {
+    // A null key identifies nothing.  Matching it would drop whatever entry
+    // happens to lack a control block instead of the unit being torn down.
+    if (!control_block)
+        return;
+
     s_registry.lock.lock();
-    for (size_t i = 0; i < s_registry.stacks.size(); i++) {
-        if (s_registry.stacks[i].control_block == control_block) {
+    for (size_t i = 0; i < s_registry.stacks.size();) {
+        if (s_registry.stacks[i].desc.control_block == control_block) {
             s_registry.stacks[i] = s_registry.stacks.back();
             s_registry.stacks.pop_back();
-            break;
-        }
+        } else
+            i++;
     }
     s_registry.lock.unlock();
 }
@@ -210,23 +230,28 @@ void stack_unregister(void* control_block)
 bool stack_lookup(uintptr_t addr, StackDescriptor& out)
 {
     bool found = false;
+    uint64_t best_seq = 0;
 
     // Copy candidates first: lookups may be called from diagnostics while other
     // fibers register/unregister.
-    std::vector<StackDescriptor> copy;
+    std::vector<StackRegistryEntry> copy;
 
     s_registry.lock.lock();
     copy = s_registry.stacks;
     s_registry.lock.unlock();
 
-    for (size_t i = copy.size(); i-- > 0;) {
-        // Newest first: a range that reuses a released address space (a fiber
-        // mapped where a thread stack used to be) is always registered later
-        // than the range it sits in, so the freshest match is the right one.
-        if (copy[i].in_guard(addr) || copy[i].contains(addr)) {
-            out = copy[i];
+    for (size_t i = 0; i < copy.size(); i++) {
+        // Freshest match wins: a range that reuses a released address space (a
+        // fiber mapped where a thread stack used to be) is registered after the
+        // stale entry it sits in.  Vector order is not registration order
+        // because removals swap the last element into the hole.
+        if (!(copy[i].desc.in_guard(addr) || copy[i].desc.contains(addr)))
+            continue;
+
+        if (!found || copy[i].seq > best_seq) {
+            out = copy[i].desc;
+            best_seq = copy[i].seq;
             found = true;
-            break;
         }
     }
 
