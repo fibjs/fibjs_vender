@@ -68105,7 +68105,14 @@ static int walHashGet(
 ** are numbered starting from 0.
 */
 static int walFramePage(u32 iFrame){
-  int iHash = (iFrame+HASHTABLE_NPAGE-HASHTABLE_NPAGE_ONE-1) / HASHTABLE_NPAGE;
+  /* HASHTABLE_NPAGE_ONE is derived from sizeof() and therefore size_t.
+  ** Without the cast the subtraction is promoted to 64 bits and clang 18
+  ** for mips64 turns the inlined expression into a biased 64-bit shift
+  ** whose upper 32 bits leak into the loop induction variable of
+  ** walIteratorInit(), crashing in sqlite3WalCheckpoint().  Keep the
+  ** arithmetic in 32 bits, matching the u32 frame numbers. */
+  u32 nFrame = iFrame + (u32)(HASHTABLE_NPAGE-HASHTABLE_NPAGE_ONE-1);
+  int iHash = (int)(nFrame / (u32)HASHTABLE_NPAGE);
   assert( (iHash==0 || iFrame>HASHTABLE_NPAGE_ONE)
        && (iHash>=1 || iFrame<=HASHTABLE_NPAGE_ONE)
        && (iHash<=1 || iFrame>(HASHTABLE_NPAGE_ONE+HASHTABLE_NPAGE))
