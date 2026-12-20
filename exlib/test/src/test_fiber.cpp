@@ -87,3 +87,44 @@ TEST(exlib_fiber, tls_pointer)
     EXPECT_EQ(s_tls_value2->a, 200);
     EXPECT_EQ(s_tls_value2->b, 300);
 }
+
+namespace {
+
+struct FiberJoinProbe {
+    exlib::atomic started;
+    exlib::atomic finished;
+};
+
+static void fiber_join_sleeper(void* p)
+{
+    FiberJoinProbe* probe = (FiberJoinProbe*)p;
+
+    probe->started.inc();
+    exlib::Fiber::sleep(20);
+    probe->finished.inc();
+}
+
+} // namespace
+
+// Fiber::join() parks on its m_joins Event until the service sets it when the
+// fiber finishes.  The Event latch stays set, so a repeated join returns too.
+TEST(exlib_fiber, join_waits_for_completion_and_stays_ready)
+{
+    FiberJoinProbe probe;
+    exlib::Thread_base* fiber = NULL;
+
+    exlib::Service::CreateFiber(fiber_join_sleeper, &probe, 128 * 1024,
+        "fiber-join-target", &fiber);
+
+    ASSERT_NE(fiber, (exlib::Thread_base*)NULL);
+
+    fiber->join();
+
+    EXPECT_EQ(probe.started.value(), 1);
+    EXPECT_EQ(probe.finished.value(), 1);
+
+    fiber->join();
+    EXPECT_EQ(probe.finished.value(), 1);
+
+    fiber->Unref();
+}

@@ -276,10 +276,18 @@ public:
     }
 
 private:
-    // The latch itself is atomic so wait()/isSet()/reset() take the lock-free
-    // path; the spinlock only serializes the waiter list (set/pulse/wait's
-    // parking decision).  m_set is true only while the list is empty.
-    std::atomic<bool> m_set { false };
+    enum {
+        kStateReset = 0,
+        kStateSetting = 1,
+        kStateSet = 2
+    };
+
+    // Tri-state latch.  kStateSetting is owned by the single setter while it
+    // drains the waiter list; kStateSet is published only after the setter has
+    // finished every access to this object, so wait()/isSet() can safely
+    // return without touching the rest of the Event (the owner may reuse or
+    // destroy the memory immediately after the fast path).
+    std::atomic<int32_t> m_state { kStateReset };
     spinlock m_lock;
     List<Task_base> m_blocks;
 };
