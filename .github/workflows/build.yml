@@ -9,7 +9,6 @@ on:
       - 'releases/**'
       - 'dev'
       - 'master'
-      - 'test_ci'
       - 'feat/**'
     tags:
       - v0.*.*
