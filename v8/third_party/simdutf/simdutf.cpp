@@ -10106,8 +10106,14 @@ public:
 // Uncomment when running under QEMU affected
 // by bug https://gitlab.com/qemu-project/qemu/-/issues/2865
 // Versions <= 9.2.2 are affected, likely anything newer is correct.
+//
+// Enabled unconditionally here: the prebuilt loong64ow libv8 is exercised
+// under qemu 9.2.0 in CI, and the mis-emulated vldi form corrupts the splat
+// masks used by the base64 and UTF-8 kernels (vldi broadcasts a wrong
+// byte pattern).  __lsx_vreplgr2vr_* is semantically identical and safe on
+// both emulators and hardware.
 #ifndef QEMU_VLDI_BUG
-// #define QEMU_VLDI_BUG 1
+#define QEMU_VLDI_BUG 1
 #endif
 
 #ifdef QEMU_VLDI_BUG
@@ -11474,8 +11480,14 @@ public:
 // Uncomment when running under QEMU affected
 // by bug https://gitlab.com/qemu-project/qemu/-/issues/2865
 // Versions <= 9.2.2 are affected, likely anything newer is correct.
+//
+// Enabled unconditionally here: the prebuilt loong64ow libv8 is exercised
+// under qemu 9.2.0 in CI, and the mis-emulated vldi form corrupts the splat
+// masks used by the base64 and UTF-8 kernels (vldi broadcasts a wrong
+// byte pattern).  __lasx_xvreplgr2vr_* is semantically identical and safe on
+// both emulators and hardware.
 #ifndef QEMU_VLDI_BUG
-// #define QEMU_VLDI_BUG 1
+#define QEMU_VLDI_BUG 1
 #endif
 
 #ifdef QEMU_VLDI_BUG
