@@ -6219,17 +6219,36 @@ uint32_t Uint32::Value() const {
   }
 }
 
+static V8_INLINE int FastEmbedderFieldCount(i::Tagged<i::JSObject> js_obj) {
+  // API objects (the wrapper objects created from a FunctionTemplate with
+  // internal fields) have a fixed header size; the generic calculation
+  // calls out to GetHeaderSize's switch for every embedder field lookup.
+  i::Tagged<i::Map> map = js_obj->map();
+  i::InstanceType instance_type = map->instance_type();
+  if (instance_type == i::JS_API_OBJECT_TYPE ||
+      instance_type == i::JS_SPECIAL_API_OBJECT_TYPE) {
+    int instance_size = map->instance_size();
+    if (instance_size == i::kVariableSizeSentinel) return 0;
+    return (((instance_size -
+              i::JSAPIObjectWithEmbedderSlots::kHeaderSize) >>
+             i::kTaggedSizeLog2) -
+            map->GetInObjectProperties()) /
+        i::kEmbedderDataSlotSizeInTaggedSlots;
+  }
+  return js_obj->GetEmbedderFieldCount();
+}
+
 int v8::Object::InternalFieldCount() const {
   auto self = *Utils::OpenDirectHandle(this);
   if (!IsJSObject(self)) return 0;
-  return i::Cast<i::JSObject>(self)->GetEmbedderFieldCount();
+  return FastEmbedderFieldCount(i::Cast<i::JSObject>(self));
 }
 
 static V8_INLINE bool InternalFieldOK(i::DirectHandle<i::JSReceiver> obj,
                                       int index, const char* location) {
   return Utils::ApiCheck(
       IsJSObject(*obj) &&
-          (index < i::Cast<i::JSObject>(*obj)->GetEmbedderFieldCount()),
+          (index < FastEmbedderFieldCount(i::Cast<i::JSObject>(*obj))),
       location, "Internal field out of bounds");
 }
 
@@ -6282,7 +6301,7 @@ void v8::Object::SetAlignedPointerInInternalField(int index, void* value) {
   i::DisallowGarbageCollection no_gc;
   Utils::ApiCheck(
       i::EmbedderDataSlot(i::Cast<i::JSObject>(*obj), index)
-          .store_aligned_pointer(i::Isolate::Current(), *obj, value),
+          .store_aligned_pointer(i::GetCurrentIsolateForSandbox(), *obj, value),
       location, "Unaligned pointer");
   DCHECK_EQ(value, GetAlignedPointerFromInternalField(index));
 }
@@ -6294,7 +6313,7 @@ void v8::Object::SetAlignedPointerInInternalFields(int argc, int indices[],
   i::DisallowGarbageCollection no_gc;
   const char* location = "v8::Object::SetAlignedPointerInInternalFields()";
   auto js_obj = i::Cast<i::JSObject>(*obj);
-  int nof_embedder_fields = js_obj->GetEmbedderFieldCount();
+  int nof_embedder_fields = FastEmbedderFieldCount(js_obj);
   for (int i = 0; i < argc; i++) {
     int index = indices[i];
     if (!Utils::ApiCheck(index < nof_embedder_fields, location,
@@ -6304,7 +6323,8 @@ void v8::Object::SetAlignedPointerInInternalFields(int argc, int indices[],
     void* value = values[i];
     Utils::ApiCheck(
         i::EmbedderDataSlot(js_obj, index)
-            .store_aligned_pointer(i::Isolate::Current(), *obj, value),
+            .store_aligned_pointer(i::GetCurrentIsolateForSandbox(), *obj,
+                                   value),
         location, "Unaligned pointer");
     DCHECK_EQ(value, GetAlignedPointerFromInternalField(index));
   }

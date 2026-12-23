@@ -19,16 +19,21 @@ std::atomic<int> next_thread_id{1};
 
 // static
 ThreadId ThreadId::TryGetCurrent() {
-  return thread_id == 0 ? Invalid() : ThreadId(thread_id);
+  // Read the fiber-local slot once: each access goes through
+  // exlib::tls_current_slots() (a TLS lookup), and every V8 API entry
+  // (HandleScope creation in particular) pays for this.
+  int id = thread_id.get();
+  return id == 0 ? Invalid() : ThreadId(id);
 }
 
 // static
 int ThreadId::GetCurrentThreadId() {
-  if (thread_id == 0) {
-    thread_id = next_thread_id.fetch_add(1);
-    CHECK_LE(1, thread_id);
+  int& id = thread_id.get();
+  if (id == 0) {
+    id = next_thread_id.fetch_add(1);
+    CHECK_LE(1, id);
   }
-  return thread_id;
+  return id;
 }
 
 }  // namespace internal
