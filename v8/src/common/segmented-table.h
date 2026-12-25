@@ -41,16 +41,13 @@ class V8_EXPORT_PRIVATE SegmentedTable {
   static constexpr bool kUseContiguousMemory = true;
   static constexpr size_t kReservationSize = size;
   static constexpr size_t kMaxCapacity = kReservationSize / kEntrySize;
-#if defined(V8_TARGET_OS_WIN) || defined(V8_HOST_ARCH_PPC64)
-  // On windows the allocation granularity is 64KB and thus we cannot make a
-  // segment smaller than that.
-  // PPC64 can utilize a 64KB page size.
+  // Segments must be at least as large as the OS page size: every segment is
+  // made accessible with a separate SetPermissions()/mprotect() call, and on
+  // 64KB-page kernels (e.g. Linux arm64) a 16KB segment inside the table's
+  // 64KB-aligned reservation lands on a non-page-aligned address and the
+  // mprotect() fails with EINVAL.  Use 64KB segments on all 64-bit platforms.
   static constexpr bool kUseSegmentPool = false;
   static constexpr size_t kSegmentSize = 64 * KB;
-#else
-  static constexpr bool kUseSegmentPool = true;
-  static constexpr size_t kSegmentSize = 16 * KB;
-#endif
 #else
   // On 32 bit, segments are individually mapped.
   static constexpr bool kUseContiguousMemory = false;
