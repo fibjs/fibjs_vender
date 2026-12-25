@@ -8,7 +8,6 @@
 
 #ifdef __APPLE__
 #include <mach/mach.h>
-#include <mach/mach_vm.h>
 #include <mach/vm_region.h>
 #include <sys/mman.h>
 #endif
@@ -97,13 +96,15 @@ enum Access {
 static Access access_at(uintptr_t addr)
 {
 #if defined(__APPLE__)
-    mach_vm_address_t region = addr;
-    mach_vm_size_t size = 0;
+    // vm_region_64 works on every Darwin target; mach/mach_vm.h is rejected by
+    // the iOS SDK, so the test cannot use mach_vm_region here.
+    vm_address_t region = (vm_address_t)addr;
+    vm_size_t size = 0;
     vm_region_basic_info_data_64_t info;
     mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
     mach_port_t object = MACH_PORT_NULL;
 
-    if (mach_vm_region(mach_task_self(), &region, &size,
+    if (vm_region_64(mach_task_self(), &region, &size,
             VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &count,
             &object)
         != KERN_SUCCESS)
