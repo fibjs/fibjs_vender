@@ -12,6 +12,8 @@
 
 #ifndef _WIN32
 #include <unistd.h>
+#else
+#include <windows.h>
 #endif
 
 #if defined(_MSC_VER)
@@ -368,8 +370,20 @@ static void pingpong_proc(void*)
 static void measure_switch(int switches)
 {
     s_pp_count = switches;
+#if defined(_WIN32)
+    // The test cases run on a service fiber, and its thread is already a
+    // fiber: ConvertThreadToFiber() fails with ERROR_ALREADY_FIBER there, so
+    // exlib::convert_fiber() returns NULL and SwitchToFiber(NULL) faults.
+    // The current fiber is the real ping-pong partner; the service owns it
+    // and DeleteFiber() on the running fiber would terminate the process.
+    s_pp_main = GetCurrentFiber();
+#else
     s_pp_main = exlib::convert_fiber(NULL);
+#endif
     s_pp_child = exlib::create_fiber(128 * 1024, pingpong_proc, NULL);
+
+    ASSERT_NE(s_pp_main, nullptr);
+    ASSERT_NE(s_pp_child, nullptr);
 
     uint64_t t0 = now_ns();
     for (int i = 0; i <= switches; i++)
@@ -377,7 +391,9 @@ static void measure_switch(int switches)
     uint64_t t1 = now_ns();
 
     exlib::delete_fiber(s_pp_child);
+#if !defined(_WIN32)
     exlib::delete_fiber(s_pp_main);
+#endif
 
     printf("[stack-bench] switch n=%d ns_per_switch=%.1f\n", switches,
         (double)(t1 - t0) / (2.0 * switches));
