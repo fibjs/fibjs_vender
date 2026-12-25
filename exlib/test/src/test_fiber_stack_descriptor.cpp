@@ -70,6 +70,11 @@ TEST(exlib_stack, descriptor_of_running_fiber)
     EXPECT_LT(probe.used, probe.desc.usable_size);
     EXPECT_GT(probe.remaining, (size_t)0);
     EXPECT_LE(probe.remaining, probe.desc.usable_size - probe.used + 64);
+
+    if (fb) {
+        fb->join();
+        fb->Unref();
+    }
 }
 
 TEST(exlib_stack, descriptor_is_reachable_from_context)
@@ -92,12 +97,20 @@ TEST(exlib_stack, descriptor_is_reachable_from_context)
         EXPECT_EQ(from_ctx->stack_base, probe.desc.stack_base);
         EXPECT_EQ(from_ctx->usable_size, probe.desc.usable_size);
     }
+
+    if (fb) {
+        fb->join();
+        fb->Unref();
+    }
 }
 
 TEST(exlib_stack, ids_are_unique_and_registry_resolves){
     const int kFibers = 8;
     DescProbe probes[kFibers];
     exlib::Thread_base* fibers[kFibers];
+
+    for (int i = 0; i < kFibers; i++)
+        fibers[i] = NULL;
 
     for (int i = 0; i < kFibers; i++)
         exlib::Service::CreateFiber(desc_probe, &probes[i], 128 * 1024, "many", &fibers[i]);
@@ -123,7 +136,76 @@ TEST(exlib_stack, ids_are_unique_and_registry_resolves){
         EXPECT_TRUE(exlib::stack_describe(probes[i].desc.stack_base + 16, buf, sizeof buf));
         EXPECT_NE(std::string(buf).find("base="), std::string::npos);
     }
+
+    for (int i = 0; i < kFibers; i++) {
+        if (fibers[i]) {
+            fibers[i]->join();
+            fibers[i]->Unref();
+        }
+    }
 }
+
+// Records the stack descriptors of newly bound service threads.  The bind
+// hook runs on the freshly started thread before it dispatches any fiber, so
+// stack_query_native() observes its real OS stack (asking from inside a fiber
+// would not be portable).  Static storage: a late bind or hook read must not
+// touch a destroyed object.
+struct NativeBindRecorder : public exlib::Service::SwitchHook {
+    struct Bound {
+        exlib::OSThread* thread = NULL;
+        exlib::StackDescriptor desc;
+    };
+
+    exlib::spinlock m_lock;
+    Bound m_bound[8];
+    int m_count = 0;
+
+    void reset()
+    {
+        m_lock.lock();
+        m_count = 0;
+        m_lock.unlock();
+    }
+
+    void on_native_thread_bound(exlib::OSThread* thread)
+    {
+        exlib::StackDescriptor native;
+
+        if (!exlib::stack_query_native(native))
+            return;
+
+        exlib::StackDescriptor found;
+
+        if (!exlib::stack_lookup(native.stack_base + 16, found))
+            return;
+
+        m_lock.lock();
+        if (m_count < 8) {
+            m_bound[m_count].thread = thread;
+            m_bound[m_count].desc = found;
+            m_count++;
+        }
+        m_lock.unlock();
+    }
+
+    bool find(exlib::OSThread* thread, exlib::StackDescriptor& out)
+    {
+        bool ok = false;
+
+        m_lock.lock();
+        for (int i = 0; i < m_count; i++) {
+            if (m_bound[i].thread == thread) {
+                out = m_bound[i].desc;
+                ok = true;
+                break;
+            }
+        }
+        m_lock.unlock();
+        return ok;
+    }
+};
+
+static NativeBindRecorder s_bound;
 
 // A service thread's native stack is registered under its context pointer when
 // the thread starts.  Tearing the service down has to release that entry: a
@@ -133,20 +215,44 @@ TEST(exlib_stack, ids_are_unique_and_registry_resolves){
 // as a dead thread.
 TEST(exlib_stack, destroying_a_service_releases_its_registry_entry)
 {
-    const size_t before = exlib::stack_registry_size();
+    s_bound.reset();
+    exlib::Service::set_switch_hook(&s_bound);
 
     exlib::Service* svc = exlib::Service::createDedicated();
     DescProbe probe;
 
     exlib::Service::CreateFiber(svc, desc_probe, &probe, 128 * 1024, "leak-probe");
     probe.done.wait();
+
+    // The dedicated thread is bound before it can run the probe fiber.  Clear
+    // the hook before touching the recording; the hook object itself is
+    // static, so a late worker read stays safe.
+    exlib::Service::set_switch_hook(NULL);
+
     ASSERT_TRUE(probe.ok);
+    ASSERT_TRUE(probe.desc.valid());
+
+    exlib::StackDescriptor native;
+
+    ASSERT_TRUE(s_bound.find((exlib::OSThread*)svc, native));
+    EXPECT_EQ(native.kind, exlib::StackDescriptor::Kind::kBorrowedNativeStack);
+    EXPECT_NE(native.stack_base, probe.desc.stack_base);
+    EXPECT_NE(native.stack_id, probe.desc.stack_id);
+
+    exlib::StackDescriptor found;
+
+    ASSERT_TRUE(exlib::stack_lookup(native.stack_base + 16, found));
+    EXPECT_EQ(found.stack_id, native.stack_id);
 
     svc->shutdown();
     svc->join();
     svc->Unref();
 
-    // join() returned, so the probe fiber was destroyed as well: the registry is
-    // back to where it started.
-    EXPECT_LE(exlib::stack_registry_size(), before);
+    // Both stacks the dedicated service registered are gone: its thread's
+    // native stack and the fiber that ran on it.  If an address is reused by
+    // a later stack, it must resolve to a fresh stack id, never the dead one.
+    if (exlib::stack_lookup(probe.desc.stack_base + 16, found))
+        EXPECT_NE(found.stack_id, probe.desc.stack_id);
+    if (exlib::stack_lookup(native.stack_base + 16, found))
+        EXPECT_NE(found.stack_id, native.stack_id);
 }

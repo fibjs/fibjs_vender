@@ -52,6 +52,13 @@ struct RecordingHook : public exlib::Service::SwitchHook {
         m_lock.unlock();
     }
 
+    void reset()
+    {
+        m_lock.lock();
+        events.clear();
+        m_lock.unlock();
+    }
+
     std::vector<HookEvent> snapshot()
     {
         m_lock.lock();
@@ -91,7 +98,6 @@ struct RecordingHook : public exlib::Service::SwitchHook {
 };
 
 struct YieldProbe {
-    exlib::Event done;
     int loops = 0;
 };
 
@@ -103,13 +109,16 @@ static void yield_probe(void* p)
         exlib::Fiber::sleep(0);
         probe->loops++;
     }
-
-    probe->done.set();
 }
+
+// Static storage: the hook can still be read by a pool worker that loaded the
+// pointer just before set_switch_hook(NULL) and got deferred before the call,
+// so the object must outlive the tests.  State is serialized by m_lock because
+// every service thread calls into it.
+static RecordingHook s_hook;
 
 TEST(exlib_scheduler, hooks_fire_around_fiber_switches)
 {
-    RecordingHook hook;
     YieldProbe probes[3];
     exlib::Thread_base* fibers[3];
     std::vector<HookEvent> events;
@@ -117,26 +126,29 @@ TEST(exlib_scheduler, hooks_fire_around_fiber_switches)
     for (int i = 0; i < 3; i++)
         fibers[i] = NULL;
 
-    exlib::Service::set_switch_hook(&hook);
+    s_hook.reset();
+    exlib::Service::set_switch_hook(&s_hook);
 
     for (int i = 0; i < 3; i++)
         exlib::Service::CreateFiber(yield_probe, &probes[i], 128 * 1024, "hooked", &fibers[i]);
 
+    // join() only returns after the fiber's final suspension callback ran, so
+    // no hook invocation for these fibers is still in flight below.
     for (int i = 0; i < 3; i++)
-        probes[i].done.wait();
+        fibers[i]->join();
 
     exlib::Service::set_switch_hook(NULL);
 
     for (int i = 0; i < 3; i++)
         EXPECT_EQ(probes[i].loops, 4);
 
-    events = hook.of_fibers(hook.snapshot(), fibers, 3);
+    events = s_hook.of_fibers(s_hook.snapshot(), fibers, 3);
 
     // Every resume is announced and every suspension is reported, so both kinds
     // must have been observed, and every hook call must have happened on a
     // service thread (never on a bare thread without a service).
-    EXPECT_GT(hook.count(events, HookEvent::kAboutToRun), 3);
-    EXPECT_GT(hook.count(events, HookEvent::kSuspended), 3);
+    EXPECT_GT(s_hook.count(events, HookEvent::kAboutToRun), 3);
+    EXPECT_GT(s_hook.count(events, HookEvent::kSuspended), 3);
 
     for (size_t i = 0; i < events.size(); i++)
         EXPECT_TRUE(events[i].thread != NULL);
@@ -153,15 +165,15 @@ TEST(exlib_scheduler, hooks_fire_around_fiber_switches)
 
 TEST(exlib_scheduler, hooks_cover_dedicated_service_thread)
 {
-    RecordingHook hook;
     YieldProbe probe;
     exlib::Thread_base* fiber = NULL;
 
     exlib::Service* svc = exlib::Service::createDedicated();
 
-    exlib::Service::set_switch_hook(&hook);
+    s_hook.reset();
+    exlib::Service::set_switch_hook(&s_hook);
     exlib::Service::CreateFiber(svc, yield_probe, &probe, 128 * 1024, "dedicated", &fiber);
-    probe.done.wait();
+    fiber->join();
 
     EXPECT_EQ(probe.loops, 4);
 
@@ -169,7 +181,7 @@ TEST(exlib_scheduler, hooks_cover_dedicated_service_thread)
     // service thread: that is what "pinned to one thread" means for upper
     // layers.
     uint64_t stack_id = fiber->stack_id();
-    std::vector<HookEvent> events = hook.snapshot();
+    std::vector<HookEvent> events = s_hook.snapshot();
     int seen = 0;
 
     for (size_t i = 0; i < events.size(); i++) {
@@ -182,8 +194,8 @@ TEST(exlib_scheduler, hooks_cover_dedicated_service_thread)
 
     EXPECT_GT(seen, 0);
 
-    // The service has to be released before the recording goes away, otherwise
-    // its thread keeps calling the hook.
+    // The service has to be released so its thread cannot still be switching
+    // when the hook is uninstalled below.
     svc->shutdown();
     svc->join();
     svc->Unref();

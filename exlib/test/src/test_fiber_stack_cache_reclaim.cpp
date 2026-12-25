@@ -1,9 +1,11 @@
 #include "gtest/gtest.h"
+#include "test_sync_util.h"
 #include "exlib/include/service.h"
 #include "exlib/include/fb_api.h"
 #include "exlib/include/fbStack.h"
 
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
 
 #ifdef __APPLE__
@@ -45,6 +47,46 @@ static size_t current_phys_bytes()
 #endif
     return 0;
 }
+
+#if defined(__linux__)
+// Rss of the mapping that contains `addr`, read from smaps so the check sees
+// the pages MADV_DONTNEED released immediately.  /proc/self/statm reports the
+// mm-wide RSS through per-CPU counters that can lag behind madvise, which
+// makes the mm-wide check depend on which CPU ran the reclaim.
+static size_t stack_rss_bytes(uintptr_t addr)
+{
+    FILE* f = fopen("/proc/self/smaps", "r");
+
+    if (!f)
+        return 0;
+
+    char line[256];
+    bool in_mapping = false;
+    size_t rss = 0;
+
+    while (fgets(line, sizeof line, f)) {
+        unsigned long long lo = 0, hi = 0;
+
+        if (sscanf(line, "%llx-%llx", &lo, &hi) == 2) {
+            if (in_mapping)
+                break;
+            in_mapping = addr >= (uintptr_t)lo && addr < (uintptr_t)hi;
+            continue;
+        }
+
+        if (in_mapping && !strncmp(line, "Rss:", 4)) {
+            unsigned long kb = 0;
+
+            if (sscanf(line + 4, "%lu", &kb) == 1)
+                rss = (size_t)kb * 1024;
+            break;
+        }
+    }
+
+    fclose(f);
+    return rss;
+}
+#endif
 
 static bool reclaim_disabled_by_env()
 {
@@ -253,10 +295,12 @@ TEST(exlib_stack, cache_and_churn_survive_multiple_threads)
 struct ReclaimProbe {
     exlib::Event ready;
     exlib::Event release;
+    exlib::StackDescriptor desc;
     volatile int depth_reached = 0;
     volatile int deep_ok = 0;
     volatile int resumed_ok = 0;
     size_t deep_phys = 0;
+    size_t deep_stack_rss = 0;
 };
 
 #if defined(_MSC_VER)
@@ -291,8 +335,12 @@ static void reclaim_proc(void* p)
 {
     ReclaimProbe* probe = (ReclaimProbe*)p;
 
+    probe->desc = exlib::Thread_base::current()->stack_desc();
     probe->deep_ok = 1;
     reclaim_recurse(60, probe);
+#if defined(__linux__)
+    probe->deep_stack_rss = stack_rss_bytes(probe->desc.stack_base);
+#endif
     probe->ready.set();
     probe->release.wait();
 
@@ -309,21 +357,43 @@ TEST(exlib_stack, reclaim_drops_deep_parked_pages_and_resumes_safely)
 
     exlib::Service::CreateFiber(reclaim_proc, &probe, 512 * 1024, "reclaim", &fb);
     probe.ready.wait();
-    for (int i = 0; i < 4; i++)
-        exlib::Fiber::sleep(0);
 
-    size_t parked = current_phys_bytes();
     EXPECT_EQ((int)probe.depth_reached, 1);
     EXPECT_EQ((int)probe.deep_ok, 1);
-    if (probe.deep_phys && parked && !reclaim_disabled_by_env()) {
-#if defined(__APPLE__) && defined(MADV_FREE_REUSABLE)
+    if (!reclaim_disabled_by_env()) {
+#if defined(__linux__)
+        if (probe.deep_stack_rss && probe.desc.valid()) {
+            // ready is set before release.wait() suspends the fiber: the
+            // pages are only dropped when it switches out, so wait for the
+            // stack mapping's resident size to fall instead of assuming a
+            // fixed number of yields was enough for the fiber to reach the
+            // wait.
+            bool reclaimed = sync_wait_until([&] {
+                return stack_rss_bytes(probe.desc.stack_base) + 64 * 1024
+                    < probe.deep_stack_rss;
+            }, 5000);
+            size_t parked = stack_rss_bytes(probe.desc.stack_base);
+
+            EXPECT_TRUE(reclaimed)
+                << "reclaim did not release the deep stack pages (deep="
+                << probe.deep_stack_rss << " parked=" << parked << ")";
+        }
+#elif defined(__APPLE__) && defined(MADV_FREE_REUSABLE)
         // The footprint drop is not reported when the binary runs translated
         // (Rosetta); resume safety is still verified below on that host.
-        if (reclaim_visible_in_footprint())
-#endif
-            EXPECT_LT(parked + 64 * 1024, probe.deep_phys)
+        if (probe.deep_phys && reclaim_visible_in_footprint()) {
+            bool reclaimed = sync_wait_until([&] {
+                return current_phys_bytes() + 64 * 1024 < probe.deep_phys;
+            }, 5000);
+            size_t parked = current_phys_bytes();
+
+            EXPECT_TRUE(reclaimed)
                 << "reclaim did not release the deep stack pages (deep="
                 << probe.deep_phys << " parked=" << parked << ")";
+        }
+#else
+        // No reliable way to observe reclaimed pages on this platform.
+#endif
     }
 
     probe.release.set();
