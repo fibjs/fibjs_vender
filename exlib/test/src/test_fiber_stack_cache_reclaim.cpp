@@ -10,6 +10,7 @@
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <mach/vm_region.h>
+#include <sys/mman.h>
 #endif
 
 // Correctness coverage for the stack pooling/caching and reclaim paths added
@@ -53,6 +54,39 @@ static bool reclaim_disabled_by_env()
     return v && (!strcmp(v, "0") || !strcmp(v, "off") || !strcmp(v, "false")
         || !strcmp(v, "no"));
 }
+
+#if defined(__APPLE__) && defined(MADV_FREE_REUSABLE)
+// A translated x86_64 process (Rosetta on an Apple Silicon runner) accepts
+// MADV_FREE_REUSABLE but leaves phys_footprint unchanged, so the footprint
+// check below cannot observe the release there.  Probe a throwaway mapping
+// instead of hardcoding the host so a native Intel host still gets checked.
+static bool reclaim_visible_in_footprint()
+{
+    const size_t len = 256 * 1024;
+    size_t ps = exlib::stack_page_size();
+    void* p = mmap(NULL, len, PROT_READ | PROT_WRITE,
+        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+    if (p == MAP_FAILED)
+        return true;
+
+    for (size_t i = 0; i < len; i += ps)
+        ((volatile char*)p)[i] = 1;
+
+    size_t before = current_phys_bytes();
+    bool visible = true;
+
+    if (before && madvise(p, len, MADV_FREE_REUSABLE) == 0) {
+        size_t after = current_phys_bytes();
+
+        visible = after == 0 || after + 64 * 1024 < before;
+        madvise(p, len, MADV_FREE_REUSE);
+    }
+
+    munmap(p, len);
+    return visible;
+}
+#endif
 
 enum Access {
     kUnknown,
@@ -280,10 +314,16 @@ TEST(exlib_stack, reclaim_drops_deep_parked_pages_and_resumes_safely)
     size_t parked = current_phys_bytes();
     EXPECT_EQ((int)probe.depth_reached, 1);
     EXPECT_EQ((int)probe.deep_ok, 1);
-    if (probe.deep_phys && parked && !reclaim_disabled_by_env())
-        EXPECT_LT(parked + 64 * 1024, probe.deep_phys)
-            << "reclaim did not release the deep stack pages (deep="
-            << probe.deep_phys << " parked=" << parked << ")";
+    if (probe.deep_phys && parked && !reclaim_disabled_by_env()) {
+#if defined(__APPLE__) && defined(MADV_FREE_REUSABLE)
+        // The footprint drop is not reported when the binary runs translated
+        // (Rosetta); resume safety is still verified below on that host.
+        if (reclaim_visible_in_footprint())
+#endif
+            EXPECT_LT(parked + 64 * 1024, probe.deep_phys)
+                << "reclaim did not release the deep stack pages (deep="
+                << probe.deep_phys << " parked=" << parked << ")";
+    }
 
     probe.release.set();
     fb->join();
