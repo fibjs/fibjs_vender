@@ -19,10 +19,13 @@
  *
  *  Fiber stacks on POSIX are carved out of a private mapping:
  *
- *      [ control block ][ guard low ][ usable stack ][ guard high ]
+ *      [ guard low ][ usable stack ][ guard high ]
  *
  *  so a downward overflow hits the guard page instead of the control block.
- *  stack_alloc_fiber()/stack_delete_fiber() are implemented per platform
+ *  The context handle and its bookkeeping live in a malloc block outside the
+ *  stack mapping, so a carved stack no longer pays for a dedicated page just
+ *  to hold a few kilobytes of context state.
+ *  stack_alloc_carved_stack()/stack_delete_fiber() are implemented per platform
  *  (fb_api_posix.cpp / fb_api_win.cpp); the shared bookkeeping lives in
  *  fbStack.cpp.
  */
@@ -59,7 +62,9 @@ struct StackDescriptor {
     // Highest address of the writable stack area (one past the top): the
     // address the unit starts running at.
     uintptr_t stack_start = 0;
-    // Whole reserved range, including control block and guard pages.
+    // Whole reserved range of the stack allocation (guard pages and usable
+    // stack); the context lives outside it, except in the legacy malloc layout
+    // where both share one allocation.
     size_t reserved_size = 0;
     // Writable stack bytes between the guard pages.
     size_t usable_size = 0;
@@ -98,31 +103,34 @@ struct StackDescriptor {
 
 // ---- layout of a carved stack ------------------------------------------
 struct StackLayout {
-    size_t control_size;    // page rounded, at the start of the mapping
     size_t guard_low_size;  // page rounded
     size_t stack_size;      // page rounded usable stack
     size_t guard_high_size; // page rounded
+    size_t stack_offset;    // offset of stack_base in the mapping (== guard_low_size)
     size_t total_size;      // whole mapping
 };
 
-// Compute the layout for a fiber stack of `stacksize` usable bytes whose
-// control block needs `control_bytes`.  Honors EXLIB_STACK_GUARD.
-bool stack_layout_for(size_t stacksize, size_t control_bytes, StackLayout& out);
+// Compute the layout for a standalone carved stack of `stacksize` usable
+// bytes.  Honors EXLIB_STACK_GUARD.
+bool stack_layout_for(size_t stacksize, StackLayout& out);
 
-// ---- shared bookkeeping ------------------------------------------------
-// Initialize the control block at `base` (page aligned, writable), place the
-// context handle after it, register the stack and fill desc.
-void* stack_carve_init(void* base, const StackLayout& layout, size_t ctx_bytes,
-    const char* name, StackDescriptor::Kind kind, StackDescriptor& desc);
-
-// Release a stack created by stack_carve_init(); returns false when ctx was not
-// carved (caller falls back to free()).
-bool stack_carve_delete(void* ctx);
+// ---- context/stack allocation (POSIX) ----------------------------------
+// The ucontext handle and its descriptor live in one malloc block outside the
+// stack mapping; these helpers fill `desc` and register it.  The returned
+// pointer is the ucontext handle (the `ctx_bytes` area inside the block).
+#ifndef _WIN32
+void* stack_alloc_converted(size_t ctx_bytes);
+void* stack_alloc_legacy_stack(size_t stacksize, size_t ctx_bytes,
+    const char* name, StackDescriptor& desc);
+void* stack_alloc_carved_stack(size_t stacksize, size_t ctx_bytes,
+    const char* name, StackDescriptor& desc);
+#endif
 
 // Descriptor of a carved fiber context, or NULL.
 const StackDescriptor* stack_desc_of(void* ctx);
 
-// Address of the mapping that holds the given context (for munmap).
+// Base address of the stack mapping that holds the given stack context, or
+// NULL for contexts that do not own a carved stack.
 void* stack_carve_mapping(void* ctx);
 
 // ---- platform helpers --------------------------------------------------
@@ -133,10 +141,16 @@ uintptr_t stack_pointer_now();  // stack pointer of the calling frame
 bool stack_query_native(StackDescriptor& desc); // native stack of this thread
 void stack_register(const StackDescriptor& desc);
 void stack_unregister(void* control_block);
+// Reclaim the dead part of the current fiber stack below SP before it is
+// switched out (POSIX madvise; controlled by EXLIB_STACK_RECLAIM).
+void stack_reclaim_suspended(void* ctx);
+// Re-arm pages previously marked reusable before the fiber resumes (Darwin
+// MADV_FREE_REUSE); a no-op on platforms with immediate MADV_DONTNEED.
+void stack_reclaim_resume(void* ctx);
 uint64_t stack_next_id();
 
-// Release a fiber context: carved stacks are unmapped, everything else is a
-// plain allocation (legacy malloc layout, converted native values).
+// Release a fiber context: carved/arena stacks are returned to their mapping
+// owner, legacy and converted contexts are freed.
 void stack_delete_fiber(void* ctx);
 
 // ---- registry queries (diagnostics only) -------------------------------
