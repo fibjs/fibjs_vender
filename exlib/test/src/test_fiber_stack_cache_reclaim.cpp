@@ -197,6 +197,10 @@ static void stack_pair_probe(void* p)
 
 TEST(exlib_stack, control_block_lives_outside_the_stack_mapping)
 {
+#ifdef _WIN32
+    GTEST_SKIP() << "Windows fibers keep the OS stack; there is no carved "
+                    "mapping or out-of-stack control block to inspect";
+#endif
     void* ctx = exlib::create_fiber_named(128 * 1024, noop_fiber, NULL,
         "control-outside", NULL);
     ASSERT_NE(ctx, nullptr);
@@ -225,6 +229,10 @@ TEST(exlib_stack, control_block_lives_outside_the_stack_mapping)
 
 TEST(exlib_stack, carved_stack_cache_reuses_the_mapping)
 {
+#ifdef _WIN32
+    GTEST_SKIP() << "Windows fibers keep the OS stack; exlib does not pool "
+                    "or reuse carved stack mappings there";
+#endif
     const char* v = getenv("EXLIB_STACK_CACHE");
     if (v && (!strcmp(v, "0") || !strcmp(v, "off")))
         GTEST_SKIP() << "EXLIB_STACK_CACHE disabled";
@@ -258,6 +266,10 @@ TEST(exlib_stack, carved_stack_cache_reuses_the_mapping)
 
 TEST(exlib_stack, cache_and_churn_survive_multiple_threads)
 {
+#ifdef _WIN32
+    GTEST_SKIP() << "Windows fibers keep the OS stack; exlib does not pool "
+                    "carved stack mappings there";
+#endif
     struct Worker {
         static void run(void*)
         {
