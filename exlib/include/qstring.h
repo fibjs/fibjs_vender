@@ -575,7 +575,13 @@ public:
         // claims to hold: they differ while a string grows, see resize()
         static Buffer* NewCapacity(size_t capacity, size_t length, const T* data = NULL, size_t data_sz = 0)
         {
+            if (capacity > SIZE_MAX - 15 || length > capacity)
+                throw std::length_error("exlib::string: size overflow");
+
             size_t blk_size = (capacity + 15) & (SIZE_MAX - 15);
+            if (blk_size > (SIZE_MAX - sizeof(Buffer)) / sizeof(T) || length > blk_size)
+                throw std::length_error("exlib::string: size overflow");
+
             Buffer* _buffer = (Buffer*)new char[blk_size * sizeof(T) + sizeof(Buffer)];
 
             _buffer->refs_ = 1;
@@ -625,7 +631,7 @@ public:
 
         Buffer* resize(size_t sz)
         {
-            if (is_shared() || sz + 1 > blk_size) {
+            if (is_shared() || sz >= blk_size) {
                 // An exactly sized block reallocates and copies the whole string on
                 // every append, which is quadratic for a string built piece by piece
                 // (a stream read in chunks). Leaving room makes the growth steps
@@ -639,7 +645,16 @@ public:
                 // need - gigabytes for a deep path, enough to abort the 32 bit
                 // builds with std::bad_alloc.  The copy starts at the requested
                 // size; the next append to it grows it geometrically as usual.
-                size_t capacity = is_shared() ? sz : blk_size + (blk_size >> 1);
+                size_t capacity;
+                if (is_shared())
+                    capacity = sz;
+                else if (blk_size > SIZE_MAX - (blk_size >> 1))
+                    capacity = SIZE_MAX;
+                else {
+                    capacity = blk_size + (blk_size >> 1);
+                    if (capacity < sz)
+                        capacity = sz;
+                }
                 Buffer* _buffer = NewCapacity(capacity > sz ? capacity : sz, sz, m_data, m_length);
 
                 unref();
@@ -1092,7 +1107,7 @@ public:
         if (pos >= sz)
             return basic_string<T>();
 
-        if (len == npos || pos + len > sz)
+        if (len == npos || len > sz - pos)
             len = sz - pos;
 
         if (len == sz)

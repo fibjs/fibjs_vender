@@ -2116,3 +2116,54 @@ TEST(exlib_qstring, concat_chain_does_not_grow_the_capacity)
     GTEST_ASSERT_GE(path.capacity(), path.length());
     GTEST_ASSERT_LT(path.capacity(), path.length() * 4);
 }
+
+TEST(exlib_qstring, new_capacity_overflow_throws)
+{
+    // capacity + 15 rounds up to a multiple of 16; values close to SIZE_MAX
+    // used to wrap that calculation and allocate an undersized block.
+    EXPECT_THROW(exlib::string::Buffer::NewCapacity(SIZE_MAX, 0),
+        std::length_error);
+    EXPECT_THROW(exlib::string::Buffer::NewCapacity(SIZE_MAX - 14, 0),
+        std::length_error);
+    EXPECT_THROW(exlib::string::Buffer::NewCapacity(SIZE_MAX - 15, 0),
+        std::length_error);
+    EXPECT_THROW(exlib::string::Buffer::NewCapacity(64, 65),
+        std::length_error);
+
+    auto* buffer = exlib::string::Buffer::NewCapacity(16, 5, "abc", 3);
+    GTEST_ASSERT_EQ(buffer->length(), (size_t)5);
+    GTEST_ASSERT_EQ(buffer->data()[0], 'a');
+    GTEST_ASSERT_EQ(buffer->data()[1], 'b');
+    GTEST_ASSERT_EQ(buffer->data()[2], 'c');
+    GTEST_ASSERT_EQ(buffer->data()[5], '\0');
+    buffer->unref();
+}
+
+TEST(exlib_qstring, substr_pos_len_overflow_clamps)
+{
+    // pos + len used to wrap for large len (not equal to npos), turning the
+    // bounds check into a pass and constructing from an out-of-range span.
+    exlib::string s("abcdef");
+    exlib::string sub = s.substr(4, SIZE_MAX - 2);
+
+    GTEST_ASSERT_EQ(sub.length(), (size_t)2);
+    GTEST_ASSERT_EQ(sub, "ef");
+}
+
+TEST(exlib_qstring, resize_max_size_throws_and_preserves)
+{
+    // SSO -> heap path through Buffer::New.
+    exlib::string s("abc");
+    EXPECT_THROW(s.resize(SIZE_MAX), std::length_error);
+    GTEST_ASSERT_EQ(s.length(), (size_t)3);
+    GTEST_ASSERT_EQ(s, "abc");
+
+    // Heap path through Buffer::resize: sz + 1 used to wrap to 0, skipping
+    // the reallocation check and writing the terminator past the block.
+    exlib::string h(20, 'a');
+    EXPECT_THROW(h.resize(SIZE_MAX), std::length_error);
+    GTEST_ASSERT_EQ(h.length(), (size_t)20);
+    GTEST_ASSERT_EQ(h[0], 'a');
+    GTEST_ASSERT_EQ(h[19], 'a');
+    GTEST_ASSERT_EQ(h.c_str()[20], '\0');
+}
