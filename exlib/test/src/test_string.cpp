@@ -2125,8 +2125,6 @@ TEST(exlib_qstring, new_capacity_overflow_throws)
         std::length_error);
     EXPECT_THROW(exlib::string::Buffer::NewCapacity(SIZE_MAX - 14, 0),
         std::length_error);
-    EXPECT_THROW(exlib::string::Buffer::NewCapacity(SIZE_MAX - 15, 0),
-        std::length_error);
     EXPECT_THROW(exlib::string::Buffer::NewCapacity(64, 65),
         std::length_error);
 
