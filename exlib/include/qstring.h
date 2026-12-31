@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <stdexcept>
@@ -387,24 +388,24 @@ inline bool bit_test(const size_t* set, size_t bit)
 // that is exact; for wider elements a hash collision only shortens a skip,
 // never skips a real match, because the shift entry ends up at the largest
 // index in the colliding group.
-template <typename T>
-inline const T* twoway_memmem(const T* h, const T* z, const T* n, size_t l)
+template <typename T, typename ShiftT>
+inline const T* twoway_memmem_impl(const T* h, const T* z, const T* n,
+    size_t l, ShiftT* shift)
 {
     size_t i, ip, jp, k, p, ms, p0, mem, mem0;
     size_t byteset[32 / sizeof(size_t)] = { 0 };
-    size_t shift[256];
 
     // shift[] is only read after bit_test() says the element occurs in the
     // needle.  For char the bitset is exact, so every read entry was written
-    // below and the 2 KiB table does not need clearing - which matters for
-    // short find() calls.  Wider elements hash into the bitset and can hit an
-    // entry that was never written, so those instantiations clear it.
+    // below and the table does not need clearing.  Wider elements hash into the
+    // bitset and can hit an entry that was never written, so those
+    // instantiations clear it.
     if (sizeof(T) > 1)
-        memset(shift, 0, sizeof(shift));
+        memset(shift, 0, 256 * sizeof(ShiftT));
 
     for (i = 0; i < l; i++) {
         size_t c = (size_t)n[i] & 0xff;
-        shift[c] = i + 1;
+        shift[c] = (ShiftT)(i + 1);
         byteset[c / (8 * sizeof(size_t))] |= (size_t)1 << (c % (8 * sizeof(size_t)));
     }
 
@@ -498,6 +499,23 @@ inline const T* twoway_memmem(const T* h, const T* z, const T* n, size_t l)
         h += p;
         mem = mem0;
     }
+}
+
+// The skip table needs one last-occurrence slot per possible element value.
+// Almost every needle fits in 16 bits, so keep that table small (512 bytes)
+// on the stack: this path exists for speed and must not pay for a heap
+// allocation or a slow TLS lookup.  Only needles longer than 65535 elements
+// use a heap table.
+template <typename T>
+inline const T* twoway_memmem(const T* h, const T* z, const T* n, size_t l)
+{
+    if (l <= 0xffffu) {
+        uint16_t shift[256];
+        return twoway_memmem_impl(h, z, n, l, shift);
+    }
+
+    std::unique_ptr<size_t[]> shift(new size_t[256]);
+    return twoway_memmem_impl(h, z, n, l, shift.get());
 }
 
 // Bounded first-element scan, then Two-Way.

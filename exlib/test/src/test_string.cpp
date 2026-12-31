@@ -1231,6 +1231,225 @@ TEST(exlib_qstring, find_stress_test_edge_cases)
     GTEST_ASSERT_EQ(single_repeat.find("xx", 1), 1);
 }
 
+namespace {
+
+// A needle of `len` elements starting with "ab".  Searching it in a haystack
+// whose prefix is a dense run of 'a' makes every candidate fail on its second
+// element, so memmem_search() exhausts its 32-candidate fast scan and hands
+// the search to Two-Way for every size.
+static std::string twoway_memmem_needle(size_t len)
+{
+    std::string needle = "ab";
+
+    if (len > needle.size())
+        needle.append(len - needle.size(), 'c');
+
+    return needle;
+}
+
+static void expect_find_matches_std(const exlib::string& hay,
+    const std::string& hay_s, const exlib::string& needle,
+    const std::string& needle_s, size_t pos, const char* tag)
+{
+    size_t expected = hay_s.find(needle_s, pos);
+    size_t actual = hay.find(needle, pos);
+
+    GTEST_ASSERT_EQ(actual, expected)
+        << tag << ": haystack=" << hay_s.size()
+        << " needle=" << needle_s.size() << " pos=" << pos;
+}
+
+} // namespace
+
+TEST(exlib_qstring, find_twoway_path_dense_prefix_all_sizes)
+{
+    const size_t sizes[] = {
+        2, 3, 4, 5, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129,
+        255, 256, 257, 1023, 1024, 4096
+    };
+
+    for (size_t len : sizes) {
+        std::string needle_s = twoway_memmem_needle(len);
+        exlib::string needle(needle_s.data(), needle_s.size());
+
+        // 100 leading 'a' exhaust the fast candidate scan before the match.
+        std::string found_s = std::string(100, 'a') + needle_s
+            + std::string(17, 'z');
+        exlib::string found(found_s.data(), found_s.size());
+
+        expect_find_matches_std(found, found_s, needle, needle_s, 0,
+            "dense found");
+        expect_find_matches_std(found, found_s, needle, needle_s, 99,
+            "dense found at 99");
+        expect_find_matches_std(found, found_s, needle, needle_s, 100,
+            "dense found at 100");
+        expect_find_matches_std(found, found_s, needle, needle_s, 101,
+            "dense found past");
+
+        // Two occurrences separated by dense text; search before, between
+        // and past them.
+        std::string multi_s = std::string(100, 'a') + needle_s
+            + std::string(40, 'a') + needle_s + std::string(11, 'z');
+        exlib::string multi(multi_s.data(), multi_s.size());
+
+        expect_find_matches_std(multi, multi_s, needle, needle_s, 0,
+            "dense multi first");
+        expect_find_matches_std(multi, multi_s, needle, needle_s, 101,
+            "dense multi second");
+        expect_find_matches_std(multi, multi_s, needle, needle_s,
+            100 + len + 1, "dense multi skip first");
+
+        // Absent from a dense haystack: Two-Way must scan to the end.
+        std::string absent_s = std::string(100, 'a')
+            + std::string(len + 64, 'z');
+        exlib::string absent(absent_s.data(), absent_s.size());
+
+        expect_find_matches_std(absent, absent_s, needle, needle_s, 0,
+            "dense absent");
+        expect_find_matches_std(absent, absent_s, needle, needle_s, 99,
+            "dense absent at 99");
+    }
+}
+
+TEST(exlib_qstring, find_twoway_path_needle_size_boundary)
+{
+    // 65535 is the largest needle the 16 bit shift table can describe;
+    // 65536 switches to the heap-backed table for longer needles.
+    const size_t sizes[] = { 65534, 65535, 65536, 65537, 70000, 131072 };
+
+    for (size_t len : sizes) {
+        std::string needle_s = twoway_memmem_needle(len);
+        exlib::string needle(needle_s.data(), needle_s.size());
+
+        std::string found_s = std::string(100, 'a') + needle_s
+            + std::string(17, 'z');
+        exlib::string found(found_s.data(), found_s.size());
+
+        expect_find_matches_std(found, found_s, needle, needle_s, 0,
+            "boundary found");
+        expect_find_matches_std(found, found_s, needle, needle_s, 101,
+            "boundary found past");
+
+        std::string absent_s = std::string(100, 'a')
+            + std::string(len + 64, 'z');
+        exlib::string absent(absent_s.data(), absent_s.size());
+
+        expect_find_matches_std(absent, absent_s, needle, needle_s, 0,
+            "boundary absent");
+    }
+}
+
+TEST(exlib_qstring, find_twoway_path_periodic_and_overlapping_needles)
+{
+    // Periodic needle in an alternating haystack, then a run of matches.
+    {
+        std::string hay_s;
+        for (int i = 0; i < 40; i++)
+            hay_s += "ab";
+        hay_s += "aaaa";
+        hay_s += "zz";
+
+        exlib::string hay(hay_s.data(), hay_s.size());
+        exlib::string needle("aaaa");
+        const size_t positions[] = { 0, 1, 2, 75, 80, 81 };
+
+        for (size_t pos : positions)
+            expect_find_matches_std(hay, hay_s, needle, "aaaa", pos,
+                "periodic aaaa");
+    }
+
+    // Overlapping occurrences of a periodic needle after a dense prefix.
+    {
+        std::string hay_s = std::string(100, 'a') + "abababababab" + "z";
+        exlib::string hay(hay_s.data(), hay_s.size());
+        exlib::string needle("ababab");
+        const size_t positions[] = { 0, 99, 100, 101, 102, 103, 104, 105,
+            106, 107, 112 };
+
+        for (size_t pos : positions)
+            expect_find_matches_std(hay, hay_s, needle, "ababab", pos,
+                "overlapping ababab");
+    }
+
+    // Prefix/suffix overlap and a second occurrence.
+    {
+        std::string needle_s("abaababaabaab");
+        std::string hay_s = std::string(100, 'a') + needle_s
+            + std::string(5, 'z') + needle_s;
+        exlib::string hay(hay_s.data(), hay_s.size());
+        exlib::string needle(needle_s.data(), needle_s.size());
+        const size_t positions[] = { 0, 100, 101, 100 + needle_s.size() + 5,
+            100 + needle_s.size() + 6 };
+
+        for (size_t pos : positions)
+            expect_find_matches_std(hay, hay_s, needle, needle_s, pos,
+                "overlapping prefix suffix");
+    }
+
+    // Binary needle with an embedded NUL after the dense prefix.
+    {
+        std::string needle_s("ab\0", 3);
+        needle_s.append(100, 'c');
+        std::string hay_s = std::string(100, 'a') + needle_s
+            + std::string(10, 'z');
+        exlib::string hay(hay_s.data(), hay_s.size());
+        exlib::string needle(needle_s.data(), needle_s.size());
+
+        expect_find_matches_std(hay, hay_s, needle, needle_s, 0,
+            "binary needle");
+        expect_find_matches_std(hay, hay_s, needle, needle_s, 101,
+            "binary needle past");
+    }
+}
+
+TEST(exlib_qstring, find_twoway_path_dense_haystack_positions)
+{
+    const size_t sizes[] = { 2, 3, 4, 8, 17, 33 };
+
+    for (size_t len : sizes) {
+        std::string needle_s = twoway_memmem_needle(len);
+        std::string hay_s = std::string(50, 'a') + needle_s
+            + std::string(40, 'a') + needle_s + std::string(20, 'z');
+        exlib::string hay(hay_s.data(), hay_s.size());
+        exlib::string needle(needle_s.data(), needle_s.size());
+
+        for (size_t pos = 0; pos <= hay_s.size() + 1; pos++)
+            expect_find_matches_std(hay, hay_s, needle, needle_s, pos,
+                "dense positions");
+    }
+}
+
+TEST(exlib_qstring, twoway_memmem_direct_size_boundaries)
+{
+    const size_t sizes[] = {
+        2, 3, 64, 65534, 65535, 65536, 65537, 70000
+    };
+
+    for (size_t len : sizes) {
+        std::string needle_s = twoway_memmem_needle(len);
+
+        // 'x' does not occur in the needle, so the search skips across the
+        // filler and must land exactly on the occurrence.
+        std::string hay_s(37, 'x');
+        hay_s += needle_s;
+        hay_s.append(41, 'x');
+
+        const char* got = exlib::qdetail::twoway_memmem(hay_s.data(),
+            hay_s.data() + hay_s.size(), needle_s.data(), needle_s.size());
+
+        ASSERT_NE(got, (const char*)NULL) << "needle=" << len;
+        EXPECT_EQ((size_t)(got - hay_s.data()), (size_t)37)
+            << "needle=" << len;
+
+        std::string absent_s(len + 128, 'x');
+        EXPECT_EQ(exlib::qdetail::twoway_memmem(absent_s.data(),
+                      absent_s.data() + absent_s.size(), needle_s.data(),
+                      needle_s.size()),
+            (const char*)NULL)
+            << "needle=" << len;
+    }
+}
+
 // ==================== std::string 兼容性验证测试 ====================
 
 TEST(exlib_qstring, std_string_compatibility_find)
