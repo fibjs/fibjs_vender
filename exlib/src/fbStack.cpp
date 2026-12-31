@@ -639,8 +639,11 @@ void* stack_alloc_legacy_stack(size_t stacksize, size_t ctx_bytes,
 {
     stacksize = (stacksize + 255) & ~(size_t)255;
 
+    // The context handle shares this malloc block, but it must not eat into
+    // the usable stack the caller asked for: every fiber layout has to cover
+    // at least the requested stack size.
     size_t ctx_aligned = ctx_aligned_bytes(ctx_bytes);
-    size_t usable = stacksize > ctx_bytes ? stacksize - ctx_bytes : 256;
+    size_t usable = stacksize > 256 ? stacksize : 256;
     FiberCtx* hdr = alloc_ctx_header(ctx_bytes, usable, kCtxLegacy);
     if (!hdr)
         return NULL;
@@ -1210,6 +1213,90 @@ void* stack_carve_mapping(void* ctx)
     return NULL;
 }
 
+void stack_set_context_desc(void* ctx, const StackDescriptor& desc)
+{
+#ifndef _WIN32
+    FiberCtx* hdr = ctx_header(ctx);
+
+    if (hdr)
+        hdr->desc = desc;
+#else
+    (void)ctx;
+    (void)desc;
+#endif
+}
+
+// ---- Darwin per-thread stack bounds ------------------------------------
+
+#if defined(__APPLE__) && defined(__x86_64__)
+// Darwin x86_64 keeps the current unit's stack bounds in the per-thread data
+// block: %gs:-0x30 is the stack top and %gs:-0x28 the stack bottom.
+// ___chkstk_darwin() checks a frame against this pair before deciding whether
+// it has to probe page by page, and pthread_get_stackaddr_np() reads the top
+// slot.  They describe the OS thread by default, so while a fiber runs they
+// still point at the native thread stack: a frame larger than a page fails
+// the check and the helper probes the frame, walking off a small fiber stack
+// into its guard page.  Keep the pair in sync with the context being resumed.
+static inline uintptr_t darwin_stack_high()
+{
+    uintptr_t v;
+
+    __asm__ volatile("movq %%gs:-0x30, %0" : "=r"(v));
+    return v;
+}
+
+static inline uintptr_t darwin_stack_low()
+{
+    uintptr_t v;
+
+    __asm__ volatile("movq %%gs:-0x28, %0" : "=r"(v));
+    return v;
+}
+
+static inline void darwin_set_stack_bounds(uintptr_t low, uintptr_t high)
+{
+    __asm__ volatile("movq %0, %%gs:-0x30" : : "r"(high) : "memory");
+    __asm__ volatile("movq %0, %%gs:-0x28" : : "r"(low) : "memory");
+}
+
+// Validate once, on a native context before the first switch, that the slots
+// really hold the stack bounds.  If a future system reuses them for something
+// else the synchronization is simply skipped.
+static bool darwin_stack_bounds_ok()
+{
+    static std::atomic<int> s_state(0);
+    int state = s_state.load(std::memory_order_relaxed);
+
+    if (state == 0) {
+        pthread_t self = pthread_self();
+        uintptr_t high = darwin_stack_high();
+        uintptr_t low = darwin_stack_low();
+        uintptr_t nhigh = (uintptr_t)pthread_get_stackaddr_np(self);
+        size_t nsize = (size_t)pthread_get_stacksize_np(self);
+
+        state = (high == nhigh && nsize != 0 && low == nhigh - nsize) ? 1 : -1;
+        s_state.store(state, std::memory_order_relaxed);
+    }
+
+    return state > 0;
+}
+#endif
+
+void stack_switch_thread_bounds(void* ctx)
+{
+#if defined(__APPLE__) && defined(__x86_64__)
+    FiberCtx* hdr = ctx_header(ctx);
+
+    if (!hdr || !hdr->desc.valid() || hdr->desc.stack_base >= hdr->desc.stack_start
+        || !darwin_stack_bounds_ok())
+        return;
+
+    darwin_set_stack_bounds(hdr->desc.stack_base, hdr->desc.stack_start);
+#else
+    (void)ctx;
+#endif
+}
+
 // ---- native stack query ------------------------------------------------
 
 bool stack_query_native(StackDescriptor& desc)
@@ -1229,12 +1316,30 @@ bool stack_query_native(StackDescriptor& desc)
     desc.reserved_size = desc.usable_size;
     desc.kind = StackDescriptor::Kind::kNativeThread;
 #elif defined(__APPLE__)
-    pthread_t self = pthread_self();
+    uintptr_t high = 0;
+    uintptr_t low = 0;
 
-    desc.stack_start = (uintptr_t)pthread_get_stackaddr_np(self);
-    desc.usable_size = (size_t)pthread_get_stacksize_np(self);
-    desc.stack_base = desc.stack_start - desc.usable_size;
-    desc.stack_limit = desc.stack_base;
+#if defined(__x86_64__)
+    // On a verified thread the per-thread slots describe the current unit
+    // (native stack on the thread's main context, fiber stack once switched),
+    // so the high/low pair is consistent even when queried from a fiber.
+    if (darwin_stack_bounds_ok()) {
+        high = darwin_stack_high();
+        low = darwin_stack_low();
+    }
+#endif
+
+    if (high == 0 || low >= high) {
+        pthread_t self = pthread_self();
+
+        high = (uintptr_t)pthread_get_stackaddr_np(self);
+        low = high - (uintptr_t)pthread_get_stacksize_np(self);
+    }
+
+    desc.stack_base = low;
+    desc.stack_limit = low;
+    desc.stack_start = high;
+    desc.usable_size = (size_t)(high - low);
     desc.reserved_size = desc.usable_size;
     desc.kind = StackDescriptor::Kind::kNativeThread;
 #else

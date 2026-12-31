@@ -248,6 +248,7 @@ void Service::bind_main_stack()
         desc.control_block = m_main.m_ctx;
         desc.debug_name = m_main.name();
         m_main.set_stack_desc(desc);
+        stack_set_context_desc(m_main.m_ctx, desc);
         stack_register(desc);
     }
 

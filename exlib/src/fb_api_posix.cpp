@@ -82,6 +82,11 @@ void switch_fiber(void* from, void* to)
 {
     stack_reclaim_suspended(from);
     stack_reclaim_resume(to);
+#if defined(__APPLE__) && defined(__x86_64__)
+    // Keep the thread's stack bounds in sync with the stack being resumed, as
+    // late as possible: the context switch itself uses only a tiny frame.
+    stack_switch_thread_bounds(to);
+#endif
     ctx_swapcontext((ctx_ucontext_t*)from, (ctx_ucontext_t*)to);
 }
 

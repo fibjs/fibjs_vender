@@ -139,6 +139,13 @@ size_t stack_guard_size();      // EXLIB_STACK_GUARD, default one page
 bool stack_use_legacy_malloc(); // EXLIB_STACK_ALLOC=malloc
 uintptr_t stack_pointer_now();  // stack pointer of the calling frame
 bool stack_query_native(StackDescriptor& desc); // native stack of this thread
+// Attach stack bounds to a context whose descriptor was not known at creation
+// (the converted native stack used as a service main context).
+void stack_set_context_desc(void* ctx, const StackDescriptor& desc);
+// Publish the bounds of the context about to run in the per-thread slots the
+// platform's stack probe helpers (Darwin x86_64 ___chkstk_darwin) and stack
+// query read.  No-op where the platform has no such mechanism.
+void stack_switch_thread_bounds(void* ctx);
 void stack_register(const StackDescriptor& desc);
 void stack_unregister(void* control_block);
 // Reclaim the dead part of the current fiber stack below SP before it is
